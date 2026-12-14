@@ -290,12 +290,15 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
     VkAttachmentReference cr{ 0, fbf ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }, dr{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
     VkAttachmentReference ir{ 0, VK_IMAGE_LAYOUT_GENERAL };
     VkSubpassDescription sp{}; sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &cr; sp.pDepthStencilAttachment = d != VK_FORMAT_UNDEFINED ? &dr : nullptr;
-    if (fbf) { sp.inputAttachmentCount = 1; sp.pInputAttachments = &ir; if (V.fbf_mode == 1) sp.flags = 0x1u /* VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT */; }
-    const VkPipelineStageFlags all = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    const VkAccessFlags acc = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    if (fbf) { sp.inputAttachmentCount = 1; sp.pInputAttachments = &ir; if (V.fbf_mode == 1) sp.flags = VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT; }
+    const VkPipelineStageFlags graphics = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    const VkAccessFlags graphics_acc = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    /* Transfer commands only occur outside the graphics subpass. Keep their scope on the external side. */
+    const VkPipelineStageFlags external = graphics | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkAccessFlags external_acc = graphics_acc | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     VkSubpassDependency dep[3]{};
-    dep[0].srcSubpass = VK_SUBPASS_EXTERNAL; dep[0].dstSubpass = 0; dep[0].srcStageMask = all; dep[0].srcAccessMask = acc; dep[0].dstStageMask = all; dep[0].dstAccessMask = acc;
-    dep[1].srcSubpass = 0; dep[1].dstSubpass = VK_SUBPASS_EXTERNAL; dep[1].srcStageMask = all; dep[1].srcAccessMask = acc; dep[1].dstStageMask = all; dep[1].dstAccessMask = acc;
+    dep[0].srcSubpass = VK_SUBPASS_EXTERNAL; dep[0].dstSubpass = 0; dep[0].srcStageMask = external; dep[0].srcAccessMask = external_acc; dep[0].dstStageMask = graphics; dep[0].dstAccessMask = graphics_acc;
+    dep[1].srcSubpass = 0; dep[1].dstSubpass = VK_SUBPASS_EXTERNAL; dep[1].srcStageMask = graphics; dep[1].srcAccessMask = graphics_acc; dep[1].dstStageMask = external; dep[1].dstAccessMask = external_acc;
     VkRenderPassCreateInfo ci{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; ci.attachmentCount = na; ci.pAttachments = at; ci.subpassCount = 1; ci.pSubpasses = &sp; ci.dependencyCount = 2; ci.pDependencies = dep;
     if (fbf && V.fbf_mode == 2) {   /* self-dependency allowing a by-region barrier before each fetch draw */
         dep[2].srcSubpass = dep[2].dstSubpass = 0;
@@ -1006,8 +1009,9 @@ static VkCompareOp cop(uint32_t f) {
     return t[f & 7];
 }
 
-static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
+static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bool dsb) {
     VertexProgram *vp = c.vp; FragmentProgram *fp = c.fp; Program *vprog = vp->prog;
+    const VkShaderModule fmodule = fp_on ? (dsb ? fp->prog->dsb_module : fp->prog->module) : VK_NULL_HANDLE;
     const bool has_depth = S.dep != nullptr;
     VkPrimitiveTopology topo = prim == GXM_PRIM_LINES ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : prim == GXM_PRIM_POINTS ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST :
         prim == GXM_PRIM_TRIANGLE_STRIP ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : prim == GXM_PRIM_TRIANGLE_FAN ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1023,11 +1027,11 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
     uint32_t vk_mask = ((cmask >> 1) & 1) | (((cmask >> 2) & 1) << 1) | (((cmask >> 3) & 1) << 2) | ((cmask & 1) << 3);
     const StencilState &st = c.stencil;
     PipeKey k; memset(&k, 0, sizeof k);
-    k.w[0] = (uint64_t)(uintptr_t)vprog->module; k.w[1] = fp_on ? (uint64_t)(uintptr_t)fp->prog->module : 0; k.w[2] = vp->id;
+    k.w[0] = (uint64_t)(uintptr_t)vprog->module; k.w[1] = (uint64_t)(uintptr_t)fmodule; k.w[2] = vp->id;
     k.w[3] = (uint64_t)S.cfmt | ((uint64_t)(has_depth ? S.dfmt : 0) << 16) | ((uint64_t)S.has_stencil << 32);
     k.w[4] = (uint64_t)topo | ((uint64_t)pm << 8) | ((uint64_t)cull << 12) | ((uint64_t)dfunc << 16) | ((uint64_t)dwrite << 20) | ((uint64_t)has_depth << 21);
     k.w[5] = (uint64_t)((st.func >> 25) & 7) | ((uint64_t)(st.fail & 7) << 3) | ((uint64_t)(st.zfail & 7) << 6) | ((uint64_t)(st.zpass & 7) << 9);
-    k.w[6] = (uint64_t)blend_on | ((uint64_t)bl.color_func << 1) | ((uint64_t)bl.alpha_func << 4) | ((uint64_t)bl.color_src << 7) | ((uint64_t)bl.color_dst << 11) | ((uint64_t)bl.alpha_src << 15) | ((uint64_t)bl.alpha_dst << 19) | ((uint64_t)vk_mask << 23) | ((uint64_t)fetch << 31) | ((uint64_t)S.fbf << 32);
+    k.w[6] = (uint64_t)blend_on | ((uint64_t)bl.color_func << 1) | ((uint64_t)bl.alpha_func << 4) | ((uint64_t)bl.color_src << 7) | ((uint64_t)bl.color_dst << 11) | ((uint64_t)bl.alpha_src << 15) | ((uint64_t)bl.alpha_dst << 19) | ((uint64_t)vk_mask << 23) | ((uint64_t)fetch << 31) | ((uint64_t)S.fbf << 32) | ((uint64_t)dsb << 33);
     if (g_pipe_async || !s_pending.empty()) {   /* collect pipelines finished by the worker thread */
         std::vector<PipeJob *> done; { std::lock_guard<std::mutex> lk(s_pj_mu); done.swap(s_pj_ready); }
         for (PipeJob *j : done) { s_pipes[j->key] = j->result; s_pending.erase(j->key); g_prof.pipes++; V.pipe_count++; delete j; }
@@ -1043,7 +1047,7 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
 
     VkPipelineShaderStageCreateInfo stg[2]{}; uint32_t ns = 0;
     stg[ns].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stg[ns].stage = VK_SHADER_STAGE_VERTEX_BIT; stg[ns].module = vprog->module; stg[ns].pName = "main"; ns++;
-    if (fp_on) { stg[ns].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stg[ns].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stg[ns].module = fp->prog->module; stg[ns].pName = "main"; ns++; }
+    if (fp_on) { stg[ns].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stg[ns].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stg[ns].module = fmodule; stg[ns].pName = "main"; ns++; }
     VkPipelineVertexInputStateCreateInfo vi{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO }; vi.vertexBindingDescriptionCount = (uint32_t)vp->binds.size(); vi.pVertexBindingDescriptions = vp->binds.data();
     vi.vertexAttributeDescriptionCount = (uint32_t)vp->attrs.size(); vi.pVertexAttributeDescriptions = vp->attrs.data();
     VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO }; ia.topology = topo;
@@ -1060,25 +1064,31 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
         ds.front = ds.back = so;
     }
     VkPipelineColorBlendAttachmentState ba{}; ba.colorWriteMask = vk_mask;
-    if (blend_on) {
+    if (dsb) {
+        ba.blendEnable = VK_TRUE;
+        ba.srcColorBlendFactor = ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        ba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
+        ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC1_ALPHA;
+        ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (blend_on) {
         ba.blendEnable = VK_TRUE;
         bool cf = bl.color_func != 0, af = bl.alpha_func != 0;
         ba.srcColorBlendFactor = cf ? bf(bl.color_src) : VK_BLEND_FACTOR_ONE; ba.dstColorBlendFactor = cf ? bf(bl.color_dst) : VK_BLEND_FACTOR_ZERO; ba.colorBlendOp = cf ? bo(bl.color_func) : VK_BLEND_OP_ADD;
         ba.srcAlphaBlendFactor = af ? bf(bl.alpha_src) : VK_BLEND_FACTOR_ONE; ba.dstAlphaBlendFactor = af ? bf(bl.alpha_dst) : VK_BLEND_FACTOR_ZERO; ba.alphaBlendOp = af ? bo(bl.alpha_func) : VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo cb{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO }; cb.attachmentCount = 1; cb.pAttachments = &ba;
-    if (fetch && V.fbf_mode == 1) cb.flags = 0x1u;   /* VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT */
+    if (fetch && !dsb && V.fbf_mode == 1) cb.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
     VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE };
     VkPipelineDynamicStateCreateInfo dy{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO }; dy.dynamicStateCount = 6; dy.pDynamicStates = dyn;
     VkGraphicsPipelineCreateInfo gi{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO }; gi.stageCount = ns; gi.pStages = stg; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs;
     gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pDepthStencilState = &ds; gi.pColorBlendState = &cb; gi.pDynamicState = &dy; gi.layout = V.pl; gi.renderPass = S.rp; gi.subpass = 0;
-    PipeJob *job = new PipeJob(); job->key = k; memcpy(job->stg, stg, sizeof stg); job->binds = vp->binds; job->attrs = vp->attrs;
-    job->vi = vi; job->vi.pVertexBindingDescriptions = job->binds.data(); job->vi.pVertexAttributeDescriptions = job->attrs.data();
-    job->ia = ia; job->vs = vs; job->rs = rs; job->ms = ms; job->ds = ds; job->ba = ba; job->cb = cb; job->cb.pAttachments = &job->ba;
-    memcpy(job->dyn, dyn, sizeof dyn); job->dy = dy; job->dy.pDynamicStates = job->dyn;
-    job->gi = gi; job->gi.pStages = job->stg; job->gi.pVertexInputState = &job->vi; job->gi.pInputAssemblyState = &job->ia; job->gi.pViewportState = &job->vs; job->gi.pRasterizationState = &job->rs;
-    job->gi.pMultisampleState = &job->ms; job->gi.pDepthStencilState = &job->ds; job->gi.pColorBlendState = &job->cb; job->gi.pDynamicState = &job->dy;
-    if (g_pipe_async) {
+    if (g_pipe_async && !dsb) {
+        PipeJob *job = new PipeJob(); job->key = k; memcpy(job->stg, stg, sizeof stg); job->binds = vp->binds; job->attrs = vp->attrs;
+        job->vi = vi; job->vi.pVertexBindingDescriptions = job->binds.data(); job->vi.pVertexAttributeDescriptions = job->attrs.data();
+        job->ia = ia; job->vs = vs; job->rs = rs; job->ms = ms; job->ds = ds; job->ba = ba; job->cb = cb; job->cb.pAttachments = &job->ba;
+        memcpy(job->dyn, dyn, sizeof dyn); job->dy = dy; job->dy.pDynamicStates = job->dyn;
+        job->gi = gi; job->gi.pStages = job->stg; job->gi.pVertexInputState = &job->vi; job->gi.pInputAssemblyState = &job->ia; job->gi.pViewportState = &job->vs; job->gi.pRasterizationState = &job->rs;
+        job->gi.pMultisampleState = &job->ms; job->gi.pDepthStencilState = &job->ds; job->gi.pColorBlendState = &job->cb; job->gi.pDynamicState = &job->dy;
         s_pending.insert(k);
         { std::lock_guard<std::mutex> lk(s_pj_mu); s_pj_queue.push_back(job); if (!s_pj_thread) s_pj_thread = new std::thread([] {
             for (;;) {
@@ -1094,11 +1104,14 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
         return VK_NULL_HANDLE;
     }
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult r = vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &job->gi, nullptr, &p);
-    if (r != VK_SUCCESS) { GXM_LOGE("vkCreateGraphicsPipelines failed %d", (int)r); p = VK_NULL_HANDLE; }
-    delete job;
+    VkResult r = vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &gi, nullptr, &p);
+    if (r != VK_SUCCESS) {
+        GXM_LOGE("vkCreateGraphicsPipelines%s failed %d", dsb ? " (dual-source)" : "", (int)r);
+        if (p) vkDestroyPipeline(V.dev, p, nullptr);
+        p = VK_NULL_HANDLE;
+    }
     s_pipes[k] = p; uint64_t dt = rt_time_us() - pt0; g_prof.pipe_us += dt; g_prof.pipes++; V.pipe_count++;
-    if (g_pipe_async_mode < 0) {   /* automatic: switch to background compilation when compiles are slow on this device */
+    if (!dsb && g_pipe_async_mode < 0) {   /* automatic: switch to background compilation when compiles are slow on this device */
         double ms_ = dt / 1000.0; g_pipe_ema_ms = g_pipe_samples++ ? g_pipe_ema_ms * 0.8 + ms_ * 0.2 : ms_;
         if (g_pipe_samples >= 10 && g_pipe_ema_ms > 70.0) { g_pipe_async = true; GXM_LOGI("pipeline compiles are slow (avg %.0f ms): switching to asynchronous pipeline creation", g_pipe_ema_ms); }
     }
@@ -1508,7 +1521,14 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             GXM_LOGW("draw skipped: ring/descriptor exhaustion"); return GXM_OK;
         }
         uint64_t sg3 = pnow();
-        VkPipeline pipe = get_pipeline(c, lower_fan ? GXM_PRIM_TRIANGLES : prim, fp_on, fetch);
+        const uint32_t pipeline_prim = lower_fan ? GXM_PRIM_TRIANGLES : prim;
+        bool dsb = fetch && V.dual_source_blend && fprog->dsb_module && S.cfmt == VK_FORMAT_R16G16B16A16_SFLOAT
+                && (!fp->blend.valid || (fp->blend.color_func == 0 && fp->blend.alpha_func == 0));
+        VkPipeline pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb);
+        if (!pipe && dsb) {
+            dsb = false;
+            pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb);
+        }
         if (!pipe) return GXM_OK;
         VkCommandBuffer cb = sl.cb;
         if (!S.dset0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 0, 1, &V.dset0, 0, nullptr); S.dset0 = true; }
@@ -1570,7 +1590,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             /* bind each binding individually (bindings may be sparse) */
             for (uint32_t i = 0; i < nvb; i++) { VkDeviceSize o = vol[i]; vkCmdBindVertexBuffers(cb, vbind[i], 1, &vbl[i], &o); }
         }
-        if (fetch && V.fbf_mode == 2) {   /* make previous color writes visible to the input-attachment read of this draw */
+        if (fetch && !dsb && V.fbf_mode == 2) {   /* make previous color writes visible to the input-attachment read of this draw */
             VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
         }
@@ -1593,6 +1613,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         }
         { uint64_t sg4 = pnow(); g_prof.s_pipe += pd(sg3, sg4); g_prof.s_rec += pd(sg3, sg4); }
         vkCmdDrawIndexed(cb, (uint32_t)draw_count, 1, 0, -(int32_t)mn, 0);
+        if (fetch) (dsb ? g_prof.dsb_draws : g_prof.fetch_draws).fetch_add(1, std::memory_order_relaxed);
         S.draws++; S.pass_draws++; g_prof.draws++;
         return GXM_OK;
     }
@@ -1667,6 +1688,12 @@ bool gxm_debug_readback(uint32_t data_addr, std::vector<uint8_t> *rgba, uint32_t
 void gxm_debug_pipeline_stats(uint32_t *total, uint32_t *failed) {
     *total = (uint32_t)s_pipes.size(); *failed = 0;
     for (auto &kv : s_pipes) if (!kv.second) (*failed)++;
+}
+
+bool gxm_debug_fetch_stats(uint32_t *dsb, uint32_t *fetch) {
+    *dsb = (uint32_t)std::min<uint64_t>(UINT32_MAX, g_prof.dsb_draws.load(std::memory_order_relaxed));
+    *fetch = (uint32_t)std::min<uint64_t>(UINT32_MAX, g_prof.fetch_draws.load(std::memory_order_relaxed));
+    return V.dual_source_blend;
 }
 
 /* ================================================================================================ */

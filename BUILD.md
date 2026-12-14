@@ -310,6 +310,26 @@ installed app data.
 | Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |
 | Can't find a shared log or CSV | **0.4.0 and later** save a copy in **Downloads → Gravity Rush Diagnostics** when you choose to share it. **Off** and **Minimal** don't record a CSV in the regular build. On **0.3.9**, sharing hands the file to another app without saving a Downloads copy. |
 
+### Test dual-source framebuffer blending
+
+Normal play uses the original blend path, with no extra setup. To try the
+experimental path on a build that includes it, set `GXM_FBF_DSB=1` in
+`gr_env.txt` in the app's `Android/data/<package>/files/` folder and relaunch
+the game. Remove that line or set it to `0` to use the original path. This
+does not change internal resolution or the FPS mode.
+
+For a useful comparison, use the same save and camera angle, with the same
+driver, frame rate, and internal resolution. Leave `GXM_SCALE` unset so
+**Graphics → Internal resolution** controls the render size. A 1080p
+screenshot can still come from a lower-resolution render.
+
+The `dual-source framebuffer blending` startup line tells you if the GPU
+feature was enabled. A nonzero `dsb_draws` count in a `framebuffer blend
+profile` line confirms that a draw actually used it. `fetch_draws` counts
+draws that used the original path. Both can be nonzero in the same scene.
+See [the implementation guide](docs/dual-source-blending.md) for eligibility,
+fallbacks, and differences from upstream.
+
 ### Try MaliSX2 on Pixel 7
 
 Android testing is mostly on Adreno. **MaliSX2 0.7.0** worked on one Pixel 7
@@ -572,6 +592,12 @@ Public distribution still requires the corresponding source and notices below.
   on their own version tracks. Move the changes into a versioned entry and use
   it for the GitHub draft notes. When the release goes public, add its link
   and publication date. Record actual checks and their limits in [PROGRESS.md](PROGRESS.md).
+- When the dual-source change ships, update [README.md](README.md) to link the
+  [test instructions](#test-dual-source-framebuffer-blending) and explain that
+  it is opt-in unless the release default has changed. Keep the README
+  unchanged until then. Use the device evidence in
+  [PROGRESS.md](PROGRESS.md#dual-source-blending-checks) and avoid promising
+  an FPS gain or a fix for the Poco hang without a matching test.
 - Restage early. If Termux has removed a pinned package, verify its replacement
   against the repository index and update the lock before building. Changes to
   a bundled Python dependency can invalidate both game and shader caches.

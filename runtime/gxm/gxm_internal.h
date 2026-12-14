@@ -127,6 +127,7 @@ struct Program {
     uint32_t tex_used = 0;                       /* bitmask of sampler units used */
     uint32_t cube_mask = 0;                      /* bitmask of cube samplers */
     VkShaderModule module = VK_NULL_HANDLE;
+    VkShaderModule dsb_module = VK_NULL_HANDLE;
     bool fallback = false;                       /* missing spv -> fallback module */
     bool fb_fetch = false;                       /* fragment program reads the destination colour (subpassInput at set 1 binding 32) */
 };
@@ -257,6 +258,7 @@ bool  vk_present(const DisplayFB &fb);     /* true if the swapchain accepted the
 void  vk_set_notification(uint32_t addr, uint32_t value);
 void  vk_register_visibility(uint32_t buf);
 void gxm_debug_pipeline_stats(uint32_t *total, uint32_t *failed);
+bool gxm_debug_fetch_stats(uint32_t *dsb, uint32_t *fetch);   /* returns whether dual-source blending is enabled */
 bool gxm_debug_readback(uint32_t data_addr, std::vector<uint8_t> *rgba, uint32_t *w, uint32_t *h);   /* test/debug: read back a rendered color surface (RGBA8 only) */
 VkShaderModule vk_create_shader(const uint32_t *words, size_t bytes);
 extern const char *vk_shader_dir();

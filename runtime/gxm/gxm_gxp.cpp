@@ -1,5 +1,5 @@
 /* gxm_gxp.cpp - GXP program header parsing, parameter queries support, shader (SPIR-V) module loading. */
-#include "gxm_internal.h"
+#include "gxm_vk_internal.h"
 #ifndef GR_ANDROID_BOOTSTRAP
 #include <sys/stat.h>
 
@@ -48,14 +48,22 @@ const char *vk_shader_dir() {
 #endif
 }
 
-static bool read_file(const std::string &path, std::vector<uint8_t> &out) {
+static bool read_file(const std::string &path, std::vector<uint8_t> &out, size_t expected = 0) {
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) return false;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (n < 0 || (expected && (size_t)n != expected) || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return false;
+    }
     out.resize((size_t)n);
     size_t r = n ? fread(out.data(), 1, (size_t)n, f) : 0;
     fclose(f);
     return r == (size_t)n;
+}
+
+static bool spirv_header_ok(const std::vector<uint8_t> &spv) {
+    return spv.size() > 20 && (spv.size() & 3) == 0 && memcmp(spv.data(), "\x03\x02\x23\x07", 4) == 0;
 }
 
 static std::unordered_map<uint64_t, Program *> s_programs;   /* key: hash ^ guest addr mix */
@@ -111,18 +119,34 @@ Program *gxp_register(uint32_t guest_addr) {
 
     /* SPIR-V module */
     char name[64]; snprintf(name, sizeof name, "%016llx", (unsigned long long)pr->hash);
-    std::string path = std::string(vk_shader_dir()) + "/" + name + ".spv";
-    std::vector<uint8_t> spv; GXM_LOGD("loading %s", path.c_str());
-    if (read_file(path, spv) && spv.size() >= 20 && (spv.size() & 3) == 0) {
+    const std::string path = std::string(vk_shader_dir()) + "/" + name;
+    std::vector<uint8_t> spv; GXM_LOGD("loading %s.spv", path.c_str());
+    if (read_file(path + ".spv", spv) && spirv_header_ok(spv)) {
         pr->module = vk_create_shader((const uint32_t *)spv.data(), spv.size());
     }
+    long dsb_size = 0;
     {   /* reflection sidecar: fb_fetch (fragment) and the exact size of memory-read uniform buffers (skinning palettes etc., both stages) */
         std::vector<uint8_t> js;
-        if (read_file(std::string(vk_shader_dir()) + "/" + name + ".json", js)) {
+        if (read_file(path + ".json", js)) {
             std::string t((const char *)js.data(), js.size());
             if (pr->fragment) {
                 size_t k = t.find("\"fb_fetch\"");
                 if (k != std::string::npos) { size_t v = t.find_first_not_of(" :	", k + 10); pr->fb_fetch = (v != std::string::npos && t.compare(v, 4, "true") == 0); }
+            }
+            if (V.dual_source_blend && pr->module && pr->fragment && pr->fb_fetch) {
+                auto field = [&](const char *key) {
+                    size_t k = t.find(key);
+                    if (k == std::string::npos || (k = t.find(':', k)) == std::string::npos) return std::string::npos;
+                    return t.find_first_not_of(" \t\r\n", k + 1);
+                };
+                const size_t stage = field("\"stage\""), size = field("\"dsb_size\"");
+                if (stage != std::string::npos && t.compare(stage, 10, "\"fragment\"") == 0
+                        && size != std::string::npos && t[size] >= '1' && t[size] <= '9') {
+                    char *end;
+                    const long n = strtol(t.c_str() + size, &end, 10);
+                    end += strspn(end, " \t\r\n");
+                    if (*end == ',' || *end == '}') dsb_size = n;
+                }
             }
             size_t k = t.find("\"uniform_buffers\"");
             if (k != std::string::npos) {
@@ -139,6 +163,9 @@ Program *gxp_register(uint32_t guest_addr) {
                 }
             }
         } else if (pr->fragment) pr->fb_fetch = (h->program_flags & (1u << 7)) != 0;   /* FRAGCOLOR_USED */
+    }
+    if (dsb_size > 20 && (dsb_size & 3) == 0 && read_file(path + ".dsb.spv", spv, (size_t)dsb_size) && spirv_header_ok(spv)) {
+        pr->dsb_module = vk_create_shader((const uint32_t *)spv.data(), spv.size());
     }
     if (!pr->module) {
         pr->fallback = true;

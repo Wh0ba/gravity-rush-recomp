@@ -2,6 +2,25 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Dual-source blending checks
+
+The [implementation guide](docs/dual-source-blending.md) describes what we
+took from h5nlol's renderer, how our implementation differs, and where it
+falls back.
+
+On 2026-12-14, a local non-debuggable bootstrap built from `2f92b02` was
+installed under a separate package on a Retroid Pocket 6. The standard
+launcher imported the owned dump and accepted the compiled ZIP made on the PC
+for that APK. The ZIP contained 617 base shaders and 100 optional variants.
+This exercised the cache import path instead of the on-device compiler.
+
+With no `gr_env.txt` overrides, the game reached the opening apple scene.
+The logs confirmed 30 fps mode, 2× internal resolution, the System Adreno
+Vulkan driver, and dual-source blending `requested=0 enabled=0`. The earlier
+private APK test forced 1× resolution, so its 1080p screenshot is not a
+matched quality comparison. This check does not measure an FPS gain or compare
+the same scene with the option on and off at 2×.
+
 ## macOS bootstrap 0.1.0
 
 One local Apple Silicon run on 2026-12-07 used the unpublished, ad-hoc-signed

@@ -1,6 +1,6 @@
 # Shader ABI between the GXM runtime (runtime/gxm) and the GXP->SPIR-V translator (shadertool)
 
-Version 1. The translator emits one Vulkan 1.1 SPIR-V module per GXP program,
+Version 1. The translator emits a base Vulkan 1.1 SPIR-V module per GXP program,
 with entry point `main` and execution model Vertex or Fragment. The runtime
 implementation is in [`gxm_gxp.cpp`](gxm_gxp.cpp), [`gxm_vk_core.cpp`](gxm_vk_core.cpp),
 and [`gxm_vk_draw.cpp`](gxm_vk_draw.cpp).
@@ -139,8 +139,9 @@ and memory-read uniform buffers.
 ## 8. Test shaders
 
 `runtime/gxm/test/shaders/` contains GLSL fixtures for this ABI. Before running
-`gxm_test`, compile `quad.vert`, `quad.frag`, and `fbfetch.frag` to adjacent
-`*.spv` files. They are not checked in or built by CMake.
+`gxm_test`, compile `quad.vert`, `quad.frag`, `fbfetch.frag`, `hdr_fetch.frag`,
+and `hdr_dsb.frag` to adjacent `*.spv` files or to `GXM_TEST_SHADER_DIR`.
+They are not checked in or built by CMake.
 
 ## 9. Implementation notes (runtime v1)
 * Uniform array layout inside a buffer follows `sceGxmSetUniformDataF`: element stride = components*size, padded to 8 bytes for float
@@ -157,3 +158,21 @@ and memory-read uniform buffers.
 * Device paths (logged at start: "framebuffer fetch path: ..."): **A** VK_EXT/ARM_rasterization_order_attachment_access when the device exposes it
   (Adreno/Mali): subpass flag + colour-blend flag, no barriers. **B** otherwise (e.g. NVIDIA): subpass self-dependency + a by-region
   memory barrier before every fb_fetch draw. Set `GXM_FBFETCH=B` to force path B.
+
+### Optional dual-source variant
+
+* A fragment shader with `fb_fetch: true` may ship `<hash>.dsb.spv` alongside
+  its base module. It uses the same inputs and pipeline layout but does not
+  read the input attachment. Location 0 index 0 outputs the additive term
+  `X`; location 0 index 1 outputs the destination multiplier `Y`. Blending
+  computes `X + dst * Y` with the existing write mask. To copy destination
+  alpha, the shader outputs 0 and 1 for the respective alpha coefficients.
+* A variant requires `dsb_size` in both the manifest record and sidecar and
+  `dsb_sha1` in the sidecar (the first 16 lowercase hex digits of SHA-1).
+  Sizes match the exact module byte count; base-only records omit all three
+  receipts. The filename is derived from the hash, not from metadata.
+* The runtime uses the variant only with `GXM_FBF_DSB=1`, hardware support,
+  an RGBA16F target and no active guest blend equation. Otherwise it uses the
+  base module, including when the optional module or pipeline fails to load.
+  The fetch render pass and its descriptor layout are unchanged. Fixed-function
+  precision and nonfinite results need not match the base shader bit for bit.

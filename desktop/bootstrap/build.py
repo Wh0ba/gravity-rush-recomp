@@ -164,6 +164,7 @@ def shader_outputs(directory):
     shaders = manifest['shaders']
     if not shaders or len(shaders) != manifest['count'] or len(shaders) != manifest['translated']:
         raise ValueError('Not all game shaders translated. See the build log.')
+    undeclared_variants = set(directory.glob('*.dsb.spv'))
     for shader in shaders:
         shader_hash = shader['hash']
         if len(shader_hash) != 16 or any(ch not in '0123456789abcdef' for ch in shader_hash):
@@ -172,7 +173,28 @@ def shader_outputs(directory):
         reflection = spv.with_suffix('.json')
         if not (spv.is_file() and reflection.is_file()):
             raise ValueError(f'Translated shader {spv.name} is incomplete.')
-        yield spv, reflection
+        metadata = read_json(reflection)
+        if 'dsb_size' in shader or 'dsb_size' in metadata or 'dsb_sha1' in metadata:
+            variant = directory / f'{shader_hash}.dsb.spv'
+            size = shader.get('dsb_size')
+            reflected_size = metadata.get('dsb_size')
+            if (type(size) is not int or size <= 20 or size % 4
+                    or type(reflected_size) is not int or reflected_size != size
+                    or shader.get('stage') != 'fragment' or metadata.get('stage') != 'fragment'
+                    or metadata.get('fb_fetch') is not True):
+                raise ValueError(f'Invalid dual-source shader receipt for {spv.name}.')
+            if not variant.is_file() or variant.stat().st_size != size:
+                raise ValueError(f'Missing or wrong-size dual-source shader {variant.name}.')
+            code = variant.read_bytes()
+            if (not code.startswith(b'\x03\x02\x23\x07')
+                    or hashlib.sha1(code).hexdigest()[:16] != metadata.get('dsb_sha1')):
+                raise ValueError(f'Invalid dual-source shader {variant.name}.')
+            undeclared_variants.discard(variant)
+            yield variant
+        yield spv
+        yield reflection
+    if undeclared_variants:
+        raise ValueError('Shader directory contains undeclared dual-source shaders.')
 
 
 def cache_valid(path):
@@ -294,9 +316,8 @@ def build(dump, cache, payload, sdk, env, log):
         ready = work / 'ready'
         target_shaders = ready / 'shaders'
         target_shaders.mkdir(parents=True)
-        for spv, reflection in shader_outputs(shaders):
-            spv.rename(target_shaders / spv.name)
-            reflection.rename(target_shaders / reflection.name)
+        for path in shader_outputs(shaders):
+            path.rename(target_shaders / path.name)
         (shaders / 'manifest.json').rename(target_shaders / 'manifest.json')
         status('Compiling the native game for Apple Silicon…')
         cmake = TOOLS / 'bin/cmake'

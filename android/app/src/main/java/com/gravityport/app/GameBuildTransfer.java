@@ -314,7 +314,7 @@ final class GameBuildTransfer {
 
     private static boolean allowed(String name) {
         return name.equals("game.so") || name.equals("shaders/manifest.json")
-                || name.matches("shaders/[0-9a-f]{16}\\.(json|spv)");
+                || name.matches("shaders/[0-9a-f]{16}\\.(json|spv|dsb\\.spv)");
     }
 
     private static long limit(String name) {
@@ -371,6 +371,21 @@ final class GameBuildTransfer {
                     throw new IOException("Shader metadata does not match the cache manifest.");
                 }
                 validateSpirv(directory.resolve(hash + ".spv"), size, stage, text(metadata, "spirv_sha1"), cancelled);
+                if (record.has("dsb_size") || metadata.has("dsb_size") || metadata.has("dsb_sha1")) {
+                    long dsbSize = integer(record, "dsb_size");
+                    String dsbSha1 = text(metadata, "dsb_sha1");
+                    if (!stage.equals("fragment") || !Boolean.TRUE.equals(metadata.opt("fb_fetch"))
+                            || integer(metadata, "dsb_size") != dsbSize || !dsbSha1.matches("[0-9a-f]{16}")) {
+                        throw new IOException("Invalid dual-source shader metadata.");
+                    }
+                    String name = hash + ".dsb.spv";
+                    inventory.add(name);
+                    // Include the library and all remaining base modules and sidecars.
+                    if (inventory.size() + 1 + 2 * (count - i - 1) > MAX_FILES) {
+                        throw new IOException("Invalid cache file count.");
+                    }
+                    validateSpirv(directory.resolve(name), dsbSize, "fragment", dsbSha1, cancelled);
+                }
             }
             int found = 0;
             try (var files = Files.newDirectoryStream(directory)) {

@@ -3,7 +3,7 @@
  * Scenes: 1) render-to-texture (checker, tinted) into an offscreen surface; 2) display buffer: background quad,
  * swizzled checker quad, render-target-as-texture quad. Verifies pixels with gxm_debug_readback, presents via the
  * display queue + callback into an SDL window. Exit code 0 = all checks passed.
- *   gxm_test [--frames N] [--scale S] [--hold]   (env GXM_VALIDATION=1 enables validation layers) */
+ *   gxm_test [--frames N] [--scale S] [--hold] [--require-dsb] (GXM_VALIDATION=1 enables validation layers) */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -19,9 +19,10 @@
 #include <functional>
 #include <filesystem>
 #include <algorithm>
+#include <array>
 #include "core/rt_export.h"
 #include "platform.h"
-#include "gxm_internal.h"   /* for gxp_hash / gxm_debug_readback */
+#include "gxm_vk_internal.h"   /* for the DSB capability predicate */
 
 extern "C" const RtExport rt_exports_gxm[];
 
@@ -149,15 +150,21 @@ static void set_runtime_env(const char *name, const char *value, bool overwrite 
 }
 
 int main(int argc, char **argv) {
-    int frames = 90; bool hold = false; const char *scale = nullptr; std::string smoke_corpus, smoke_out;
-    for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]); else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = argv[++i]; else if (!strcmp(argv[i], "--hold")) hold = true; else if (!strcmp(argv[i], "--smoke") && i + 2 < argc) { smoke_corpus = argv[++i]; smoke_out = argv[++i]; } }
+    int frames = 90; bool hold = false, require_dsb = false; const char *scale = nullptr; std::string smoke_corpus, smoke_out;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = argv[++i];
+        else if (!strcmp(argv[i], "--hold")) hold = true;
+        else if (!strcmp(argv[i], "--require-dsb")) require_dsb = true;
+        else if (!strcmp(argv[i], "--smoke") && i + 2 < argc) { smoke_corpus = argv[++i]; smoke_out = argv[++i]; }
+    }
     const std::string shader_dir = smoke_corpus.empty() ? "gxm_test_data/shaders" : smoke_out;
     set_runtime_env("GR_SHADER_DIR", shader_dir.c_str());
     if (scale) set_runtime_env("GXM_SCALE", scale);
     g_mem = (uint8_t *)calloc(1, GUEST_MEMORY_SIZE); g_gmem = g_mem; g_c.mem = g_mem; g_c.r[13] = rt_galloc(0x20000, 16) + 0x20000;
     SDL_setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 1);   /* overlays can break device enumeration */
     set_runtime_env("GXM_ASYNC_PIPELINES", "0");   /* tests need each pipeline on its first draw */
-    set_runtime_env("GXM_WRITEBACK", "1", false);
+    set_runtime_env("GXM_WRITEBACK", "1");
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO) < 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 2; }
     g_win = SDL_CreateWindow("gxm_test", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
@@ -167,6 +174,13 @@ int main(int argc, char **argv) {
     uint32_t cbthunk = rt_make_thunk(display_cb, "display_cb");
     uint32_t ip = rt_galloc(20, 4); w32(ip, 0); w32(ip + 4, 2); w32(ip + 8, cbthunk); w32(ip + 12, 16); w32(ip + 16, 0x1000000);
     CHECK(call(g_c, "sceGxmInitialize", { ip }));
+    uint32_t dsb_before, fetch_before;
+    const bool dsb_enabled = gxm_debug_fetch_stats(&dsb_before, &fetch_before);
+    if (require_dsb && !dsb_enabled) {
+        fprintf(stderr, "--require-dsb: dual-source framebuffer blending is not enabled\n");
+        CHECK(call(g_c, "sceGxmTerminate", {}));
+        return 3;
+    }
     uint32_t ring = rt_galloc(1 << 20, 64);
     uint32_t cp = rt_galloc(44, 4); for (int i = 0; i < 11; i++) w32(cp + 4 * i, 0); w32(cp + 16, ring); w32(cp + 20, 1 << 20);
     uint32_t ctxp = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmCreateContext", { cp, ctxp })); uint32_t ctx = r32(ctxp);
@@ -351,6 +365,115 @@ int main(int argc, char **argv) {
         expect_px(img, w, 192, 192, 255, 255, 255, "MSAA storage bottom-right", scale);
     }
 
+    /* Evaluate the capability gates even on hosts where every available ICD supports DSB. */
+    if (vkc_dsb_requested(nullptr) || vkc_dsb_requested("") || vkc_dsb_requested("0")
+            || vkc_dsb_requested("10") || !vkc_dsb_requested("1")
+            || vkc_dsb_enabled(false, true, 1, true)
+            || vkc_dsb_enabled(true, false, 1, true)
+            || vkc_dsb_enabled(true, true, 0, true)
+            || vkc_dsb_enabled(true, true, 1, false)
+            || !vkc_dsb_enabled(true, true, 1, true)) {
+        fprintf(stderr, "dual-source capability gates failed\n");
+        return 3;
+    }
+    printf("dual-source capability gates passed\n");
+
+    enum class Variant { Good, Missing, WrongSize, BadMagic };
+    auto register_affine = [&](uint32_t tag, Variant variant) {
+        namespace fs = std::filesystem;
+        uint32_t gxp = make_gxp(true, fps, 4, tag);
+        char hash[17];
+        const auto *h = (const GxpHeader *)(g_mem + gxp);
+        snprintf(hash, sizeof hash, "%016llx", (unsigned long long)gxp_hash(g_mem + gxp, h->size));
+        const std::string path = shader_dir + "/" + hash;
+        const std::string dsb = path + ".dsb.spv";
+        const std::string dsb_fixture = TEST_SHADER_DIR "/hdr_dsb.frag.spv";
+        if (!copy_file(TEST_SHADER_DIR "/hdr_fetch.frag.spv", path + ".spv")
+                || (variant != Variant::Missing && !copy_file(dsb_fixture, dsb)))
+            rt_fatal("cannot install HDR test shaders\n");
+        const auto size = fs::file_size(dsb_fixture);
+        if (variant == Variant::Missing) fs::remove(dsb);
+        else if (variant == Variant::WrongSize) fs::resize_file(dsb, size - 4);
+        else if (variant == Variant::BadMagic) {
+            FILE *f = fopen(dsb.c_str(), "r+b");
+            if (!f) rt_fatal("cannot open HDR shader for header test\n");
+            const int wrote = fputc(0, f), closed = fclose(f);
+            if (wrote == EOF || closed == EOF) rt_fatal("cannot corrupt HDR fixture header\n");
+        }
+        FILE *f = fopen((path + ".json").c_str(), "wb");
+        if (!f) rt_fatal("cannot open HDR shader receipt\n");
+        const int wrote = fprintf(f, "{\"stage\": \"fragment\", \"fb_fetch\": true, \"dsb_size\": %ju}", (uintmax_t)size);
+        const int closed = fclose(f);
+        if (wrote < 0 || closed == EOF) rt_fatal("cannot write HDR shader receipt\n");
+        uint32_t id = rt_galloc(4, 4);
+        CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, gxp, id }));
+        return r32(id);
+    };
+    const uint32_t affine = register_affine(80, Variant::Good);
+    const uint32_t missing = register_affine(81, Variant::Missing);
+    const uint32_t wrong_size = register_affine(82, Variant::WrongSize);
+    const uint32_t bad_magic = register_affine(83, Variant::BadMagic);
+    auto make_affine = [&](uint32_t id, uint32_t blend_info) {
+        uint32_t out = rt_galloc(4, 4);
+        CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, id, 1, 0, blend_info, vgxp, out }));
+        return r32(out);
+    };
+    const uint32_t rgb_mask = rt_galloc(4, 4);
+    w32(rgb_mask, 0xE);   /* R/G/B enabled, alpha disabled, no guest blend equation */
+    const uint32_t fp_affine = make_affine(affine, 0), fp_masked = make_affine(affine, rgb_mask);
+    const uint32_t fp_active = make_affine(affine, blend);
+    const uint32_t fp_missing = make_affine(missing, 0), fp_wrong_size = make_affine(wrong_size, 0);
+    const uint32_t fp_bad_magic = make_affine(bad_magic, 0);
+    const uint32_t hdrbuf = rt_galloc(256 * 256 * 8, 256), hdrsurf = rt_galloc(48, 16);
+    CHECK(call(g_c, "sceGxmColorSurfaceInit", { hdrsurf, 0x01000000, 0, 0, 0, 256, 256, 256, hdrbuf }));
+    const uint32_t white = 0xFFFFFFFF, white_data = gcopy(&white, sizeof white, 256), white_tex = rt_galloc(16, 16);
+    CHECK(call(g_c, "sceGxmTextureInitLinear", { white_tex, white_data, 0x0C000000u, 1, 1, 1 }));
+    auto check_routes = [&](const char *name, uint32_t want_dsb, uint32_t want_fetch) {
+        uint32_t dsb, fetch;
+        gxm_debug_fetch_stats(&dsb, &fetch);
+        uint32_t dn = dsb - dsb_before, fn = fetch - fetch_before;
+        const bool ok = dn == want_dsb && fn == want_fetch;
+        printf("  %-34s dsb=%u fetch=%u expect %u/%u  %s\n", name, dn, fn, want_dsb, want_fetch, ok ? "ok" : "FAIL");
+        if (!ok) g_fail++;
+        dsb_before = dsb;
+        fetch_before = fetch;
+    };
+    auto hdr_case = [&](const char *name, std::initializer_list<uint32_t> draws, uint32_t eligible,
+                        const std::array<uint16_t, 4> &expected, bool negative = false) {
+        scene(rtobj2, hdrsurf, 0, 0, 0);
+        draw_quad(fprog_opaque, white_tex, 1, 1, 0, 0, negative ? 0.5f : 0.25f, 0.5f, 0.75f, 0.5f);
+        for (uint32_t fp : draws)
+            draw_quad(fp, white_tex, 1, 1, 0, 0, negative ? 0.0f : 0.5f, 0.125f, 1.0f, 0.25f);
+        CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
+        call(g_c, "sceGxmFinish", { ctx });
+        std::array<uint16_t, 4> half;
+        memcpy(half.data(), g_mem + hdrbuf + (64 * 256 + 64) * 8, 8);
+        const bool ok = half == expected;
+        printf("  %-34s half %04x,%04x,%04x,%04x expect %04x,%04x,%04x,%04x  %s\n", name,
+               half[0], half[1], half[2], half[3], expected[0], expected[1], expected[2], expected[3], ok ? "ok" : "FAIL");
+        if (!ok) g_fail++;
+        const uint32_t dsb = dsb_enabled ? eligible : 0;
+        check_routes(name, dsb, (uint32_t)draws.size() - dsb);
+    };
+    /* Exact half words for (0.8125, 0.1875, 1.6875, 0.34375) and related cases. */
+    hdr_case("HDR two overlapping draws", {fp_affine, fp_affine}, 2, {0x3a80, 0x3200, 0x3ec0, 0x3580});
+    hdr_case("HDR alpha write masked", {fp_masked, fp_masked}, 2, {0x3a80, 0x3200, 0x3ec0, 0x3800});
+    hdr_case("HDR negative factor", {fp_affine}, 1, {0xb400, 0x3400, 0x3d80, 0x3600}, true);
+    hdr_case("HDR variant / missing / variant", {fp_affine, fp_missing, fp_affine}, 2, {0x3b40, 0x3180, 0x3f60, 0x3560});
+    hdr_case("HDR active guest blend", {fp_active}, 0, {0x3900, 0x3400, 0x3d80, 0x3600});
+    hdr_case("HDR wrong size / bad magic", {fp_wrong_size, fp_bad_magic}, 0, {0x3a80, 0x3200, 0x3ec0, 0x3580});
+
+    scene(rtobj2, offsurf, 0, 0, 0);
+    draw_quad(fprog_opaque, white_tex, 1, 1, 0, 0, 0.25f, 0.5f, 0.75f, 0.5f);
+    draw_quad(fp_affine, white_tex, 1, 1, 0, 0, 0.5f, 0.125f, 1.0f, 0.25f);
+    CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
+    {
+        std::vector<uint8_t> img; uint32_t w, h;
+        if (!gxm_debug_readback(offbuf, &img, &w, &h)) { fprintf(stderr, "RGBA8 fallback readback failed\n"); return 3; }
+        expect_px(img, w, 64, 64, 160, 64, 255, "RGBA8 variant available", (float)w / 256);
+        check_routes("RGBA8 variant available", 0, 1);
+    }
+
     uint32_t notif = call(g_c, "sceGxmGetNotificationRegion", {}); (void)notif;
     uint32_t nstruct = rt_galloc(8, 4);
     uint32_t cbdata = rt_galloc(16, 4);
@@ -401,6 +524,7 @@ int main(int argc, char **argv) {
         shown++;
     }
     call(g_c, "sceGxmDisplayQueueFinish", {}); call(g_c, "sceGxmFinish", { ctx });
+    check_routes("RGBA8 display fetch", 0, (uint32_t)shown);
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
     printf("%d frames in %.2fs = %.1f fps (display callback waits 1 vblank)\n", shown, secs, shown / secs);
     if (hold) { while (!quit) { SDL_Event ev; while (SDL_PollEvent(&ev)) if (ev.type == SDL_QUIT) quit = true; SDL_Delay(10); } }

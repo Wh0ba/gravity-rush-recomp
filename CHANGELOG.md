@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added [experimental dual-source blending](BUILD.md#test-dual-source-framebuffer-blending),
+  based on h5nlol's upstream renderer work. It lets supported GPUs blend some
+  effects without the shader reading the old pixel. Normal play still uses
+  the existing path.
+
 ## [Android bootstrap 0.4.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.1) - 2026-12-13
 
 Android version code: `14`.

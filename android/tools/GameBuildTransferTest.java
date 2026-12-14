@@ -38,6 +38,7 @@ public final class GameBuildTransferTest {
     public static void run(Context context) throws Exception {
         Path root = Files.createTempDirectory(context.getCacheDir().toPath(), "build-transfer-test-");
         try {
+            variantRoundtrip(context, root);
             Context source = fixture(context, root.resolve("source"));
             seed(source, 1);
             GameBuildCache sourceCache = GameBuildCache.open(source);
@@ -275,6 +276,97 @@ public final class GameBuildTransferTest {
         } finally {
             DecryptedDump.remove(root);
         }
+    }
+
+    private static void variantRoundtrip(Context context, Path root) throws Exception {
+        String manifestPath = "shaders/manifest.json";
+        String variantPath = "shaders/" + HASH + ".dsb.spv";
+        Context source = fixture(context, root.resolve("variant-source"));
+        seed(source, 2);
+        Path shaders = GameBuildCache.open(source).shaders;
+        Path baseFile = shaders.resolve(HASH + ".spv");
+        byte[] vertex = Files.readAllBytes(baseFile);
+        // Convert the seed to a fragment entry point and add OpExecutionMode OriginUpperLeft.
+        byte[] fragment = Arrays.copyOf(vertex, vertex.length + 12);
+        System.arraycopy(vertex, 60, fragment, 72, vertex.length - 60);
+        ByteBuffer.wrap(fragment).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(44, 4).putInt(60, 3 << 16 | 16).putInt(64, 1).putInt(68, 7);
+        byte[] variant = fragment.clone();
+        ByteBuffer.wrap(variant).order(ByteOrder.LITTLE_ENDIAN).putInt(8, 1); // Different generator tag.
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        String fragmentSha1 = hex(sha1.digest(fragment)).substring(0, 16);
+        String variantSha1 = hex(sha1.digest(variant)).substring(0, 16);
+        Path metadataFile = shaders.resolve(HASH + ".json");
+        Path manifestFile = shaders.resolve("manifest.json");
+        JSONObject metadata = object(Files.readAllBytes(metadataFile));
+        JSONObject manifest = object(Files.readAllBytes(manifestFile));
+        JSONObject record = manifest.getJSONArray("shaders").getJSONObject(0);
+        metadata.put("stage", "fragment").put("fb_fetch", true)
+                .put("spirv_size", fragment.length).put("spirv_sha1", fragmentSha1)
+                .put("dsb_size", variant.length).put("dsb_sha1", variantSha1);
+        record.put("stage", "fragment").put("spirv_size", fragment.length).put("dsb_size", variant.length);
+        Files.write(baseFile, fragment);
+        Files.write(shaders.resolve(HASH + ".dsb.spv"), variant);
+        Files.write(metadataFile, bytes(metadata));
+        Files.write(manifestFile, bytes(manifest));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        GameBuildTransfer.exportBuild(source, out, () -> false, message -> {});
+        byte[] archive = out.toByteArray();
+        Context target = fixture(context, root.resolve("variant-target"));
+        GameBuildTransfer.importBuild(target, new ByteArrayInputStream(archive), () -> false, message -> {});
+        GameBuildCache installed = GameBuildCache.open(target);
+        require(Arrays.equals(fragment, Files.readAllBytes(installed.shaders.resolve(HASH + ".spv"))),
+                "Fragment module changed in transit");
+        require(Arrays.equals(variant, Files.readAllBytes(installed.shaders.resolve(HASH + ".dsb.spv"))),
+                "Dual-source module changed in transit");
+
+        // Recompute ZIP receipts so failures must come from validating the shader inventory.
+        Map<String, byte[]> files = unpack(archive);
+        Map<String, byte[]> bad = copy(files);
+        bad.remove(variantPath);
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        bad.put("shaders/fedcba9876543210.dsb.spv", variant);
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        bad.put(variantPath, fragment); // Same size and valid stage, but wrong SHA-1.
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        metadata.put("dsb_size", variant.length + 4);
+        record.put("dsb_size", variant.length + 4);
+        bad.put(JSON, bytes(metadata));
+        bad.put(manifestPath, bytes(manifest));
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        bad.remove(variantPath);
+        bad.put("shaders/../" + HASH + ".dsb.spv", variant);
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        record.put("dsb_size", variant.length);
+        metadata.put("dsb_size", variant.length);
+        metadata.remove("dsb_sha1");
+        bad.put(JSON, bytes(metadata));
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        metadata.put("dsb_sha1", variantSha1).put("fb_fetch", false);
+        bad.put(JSON, bytes(metadata));
+        rejects(target, pack(bad, true));
+
+        bad = copy(files);
+        metadata.put("stage", "vertex").put("fb_fetch", true).put("spirv_size", vertex.length)
+                .put("spirv_sha1", hex(sha1.digest(vertex)).substring(0, 16));
+        record.put("stage", "vertex").put("spirv_size", vertex.length);
+        bad.put(JSON, bytes(metadata));
+        bad.put(manifestPath, bytes(manifest));
+        bad.put(SPV, vertex);
+        rejects(target, pack(bad, true));
     }
 
     private static Context fixture(Context base, Path root) throws IOException {

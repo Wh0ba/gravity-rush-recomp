@@ -71,6 +71,7 @@ apk=android/app/build/outputs/apk/debug/app-debug.apk
 "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}/build-tools/35.0.0/apksigner" verify "$apk"
 python - "$apk" <<'PY'
 import json
+import re
 import sys
 from zipfile import ZipFile
 
@@ -91,7 +92,30 @@ with ZipFile(sys.argv[1]) as apk:
                 if not chunk:
                     raise SystemExit('APK contains identical stock and 60 fps game libraries.')
     manifest = json.loads(apk.read('assets/shaders/manifest.json'))
-    shaders = sum(name.startswith('assets/shaders/') and name.endswith('.spv') for name in names)
-    if shaders != manifest['count']:
-        raise SystemExit('APK is missing translated shaders.')
+    shaders = manifest['shaders']
+    if not shaders or len(shaders) != manifest['count'] or len(shaders) != manifest['translated']:
+        raise SystemExit('APK shader manifest is incomplete.')
+    expected = set()
+    variant_sizes = {}
+    for shader in shaders:
+        shader_hash = shader['hash']
+        if not re.fullmatch(r'[0-9a-f]{16}', shader_hash):
+            raise SystemExit('APK shader manifest contains an invalid shader identifier.')
+        base = f'assets/shaders/{shader_hash}.spv'
+        if base in expected:
+            raise SystemExit('APK shader manifest contains duplicate shaders.')
+        expected.add(base)
+        if 'dsb_size' in shader:
+            size = shader['dsb_size']
+            if type(size) is not int or size <= 20 or size % 4 or shader.get('stage') != 'fragment':
+                raise SystemExit('APK shader manifest contains an invalid dual-source shader receipt.')
+            variant = f'assets/shaders/{shader_hash}.dsb.spv'
+            expected.add(variant)
+            variant_sizes[variant] = size
+    modules = [name for name in apk.namelist() if name.endswith('.spv')]
+    if len(modules) != len(expected) or set(modules) != expected:
+        raise SystemExit('APK SPIR-V inventory does not match the shader manifest.')
+    for variant, size in variant_sizes.items():
+        if apk.getinfo(variant).file_size != size:
+            raise SystemExit('APK contains a wrong-size dual-source shader.')
 PY

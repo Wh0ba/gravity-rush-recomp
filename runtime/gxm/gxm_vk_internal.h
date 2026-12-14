@@ -91,6 +91,7 @@ struct VkS {
     bool headless = false;
     bool mali_diag = false;           /* boot option, set before renderer threads start */
     int fbf_mode = 2;                 /* framebuffer fetch path: 1 = rasterization-order attachment access, 2 = self-dependency + by-region barrier */
+    bool dual_source_requested = false, dual_source_blend = false;
     std::mutex queue_mu;
     /* ring */
     VkBuffer ring = VK_NULL_HANDLE; Alloc ring_mem; uint8_t *ring_ptr = nullptr;
@@ -123,6 +124,10 @@ struct VkS {
     std::mutex img_mu;
 };
 extern VkS &V;
+constexpr bool vkc_dsb_requested(const char *flag) { return flag && flag[0] == '1' && flag[1] == '\0'; }
+constexpr bool vkc_dsb_enabled(bool requested, bool capability, uint32_t attachments, bool hdr_blend) {
+    return requested && capability && attachments >= 1 && hdr_blend;
+}
 /* ---- widescreen (GR_WIDESCREEN / GR_ASPECT): the 3D scene targets (720x408, 360x204) are rendered wider than the guest believes; HUD stays 16:9 centred ---- */
 extern std::atomic<int> g_wide_ui_full;
 extern float g_wide_aspect;                     /* host image aspect (w/h) of the widened targets; 0 = widescreen off */
@@ -132,6 +137,8 @@ extern thread_local int g_cur_slot;      /* slot being recorded by this thread (
 extern std::recursive_mutex g_be_mu;   /* backend caches (textures, pipelines, render targets, ring head) are shared: held during every scene/draw call */
 struct GxmProf {
     std::atomic<uint64_t> pipe_us{0}, pipes{0}, tex_us{0}, texs{0}, hash_us{0}, sync_us{0}, slot_us{0}, ring_us{0}, draws{0}, scenes{0}, split{0}, wb_us{0}, acq_us{0}, pcbwait_us{0}, presq_us{0}, draw_us{0}, begin_us{0}, end_us{0}, setl_us{0}, ucp_us{0}, desc_us{0}, tex_bind_us{0}, s_idx{0}, pre_us{0}, s_ubvb{0}, s_pipe{0}, s_rec{0}, vis_q{0}, vis_over{0}, vis_zero{0}, vis_total{0}, split_self{0}, split_fbf{0}, split_ring{0}, split_area{0}, area_passes{0}, tap_n{0}, tap_kb{0}, crop_n{0}, crop_kb{0}, ub_checked{0}, ub_late{0}, ub_late_def{0}, tap_direct{0}, submits{0}, merged{0}, ub_bytes{0};
+
+    std::atomic<uint64_t> dsb_draws{0}, fetch_draws{0};
 
     struct WsiResults {
         unsigned long long attempts = 0, success = 0, suboptimal = 0, timeout = 0, not_ready = 0;
