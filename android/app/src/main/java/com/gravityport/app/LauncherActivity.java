@@ -1,8 +1,10 @@
 package com.gravityport.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.net.Uri;
@@ -10,6 +12,7 @@ import android.os.ParcelFileDescriptor;
 import android.text.InputType;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.CheckBox;
 import android.widget.ProgressBar;
 import android.widget.ImageView;
 import android.widget.Toast;
@@ -41,6 +44,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
@@ -81,7 +85,7 @@ public class LauncherActivity extends Activity {
     private static final int REQ_DECRYPTED_ZIP = 77;
     private static final int REQ_BUILD_IN = 79, REQ_BUILD_OUT = 80;
     private static final String SYSTEM_DRIVER = "System driver";
-    private Button play, chooseDriver, importDriver, fetchDriver;
+    private Button play, chooseSave, chooseDriver, importDriver, fetchDriver;
     private Button importSave, exportSave, buildOnDevice, readyDriverDisclosure;
     private TextView driverStatus, driverInstallStatus;
     private Button updateButton;
@@ -97,6 +101,11 @@ public class LauncherActivity extends Activity {
     private static BuildTransferOperation activeBuildTransfer;
     private static SaveTransferOperation activeSaveTransfer;
     private AlertDialog saveTransferDialog;
+    private Object installedSaveRequest, installedSaveWorker;
+    private AlertDialog installedSaveDialog;
+    private static Object diagnosticWorker;
+    private Object diagnosticRequest;
+    private AlertDialog diagnosticDialog;
 
     private static final class SaveTransferOperation {
         final boolean exporting;
@@ -192,6 +201,7 @@ public class LauncherActivity extends Activity {
         } else if (!forceSettings && BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, selectedFrameRate()) == null) {
             showSetup(false);
         } else if (b == null && prefs.getBoolean(P_SKIP, false) && !forceSettings && !isLauncherBusy()) {
+            buildUi();
             startGame();
         } else {
             buildUi();
@@ -212,6 +222,8 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onPause() {
         if (currentLauncher.get() == this) currentLauncher.clear();
+        dismissDiagnostics();
+        dismissInstalledSaves();
         if (saveTransferDialog != null) {
             saveTransferDialog.dismiss();
             saveTransferDialog = null;
@@ -599,6 +611,7 @@ public class LauncherActivity extends Activity {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         addDriverInstallStatus(root);
+        addDiagnosticsButton(root);
         if (ready) {
             boolean customDrivers = GpuDrivers.supportsCustomDrivers(this);
             hint(body, customDrivers
@@ -611,6 +624,7 @@ public class LauncherActivity extends Activity {
                 addDriverSection(disclosureBody(driver, readyDriverDisclosure, false));
             }
             play = actionButton(root, "Play", true, this::playFromSetup);
+            chooseSave = actionButton(root, "Choose a save", false, () -> chooseInstalledSave(true));
         } else {
             boolean setupComplete = prefs.getBoolean(P_SETUP_COMPLETE, false);
             if (setupComplete) {
@@ -629,15 +643,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void playFromSetup() {
-        if (isLauncherBusy()) return;
-        int rate = selectedFrameRate();
-        if (!hasGameData() || (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null)) {
-            showSetup();
-            return;
-        }
-        writeSettingsFile();
-        prefs.edit().putBoolean(P_SETUP_COMPLETE, true).remove("setup_step").apply();
-        launchGame(rate);
+        startGame(-1, true);
     }
 
     private void addFrameRateSettings(LinearLayout col) {
@@ -716,6 +722,8 @@ public class LauncherActivity extends Activity {
         playSize.leftMargin = dp(12);
         header.addView(play, playSize);
         root.addView(header);
+        chooseSave = actionButton(root, "Choose a save", false, () -> chooseInstalledSave(false));
+        addDiagnosticsButton(root);
         addDriverInstallStatus(root);
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
@@ -959,6 +967,121 @@ public class LauncherActivity extends Activity {
         });
     }
 
+    private void addDiagnosticsButton(LinearLayout parent) {
+        actionButton(parent, GameDiagnostics.TITLE, false, this::openDiagnostics);
+    }
+
+    private void dismissDiagnostics() {
+        diagnosticRequest = null;
+        if (diagnosticDialog != null) {
+            diagnosticDialog.dismiss();
+            diagnosticDialog = null;
+        }
+    }
+
+    private boolean diagnosticsActive(Object request) {
+        return diagnosticRequest == request && currentLauncher.get() == this && !isFinishing() && !isDestroyed();
+    }
+
+    private void openDiagnostics() {
+        if (diagnosticWorker != null || currentLauncher.get() != this || isFinishing() || isDestroyed()) return;
+        Object request = new Object();
+        diagnosticRequest = diagnosticWorker = request;
+        Context context = getApplicationContext();
+        Path root = new File(filesDir).toPath();
+        new Thread(() -> {
+            List<GameDiagnostics.Choice> choices = GameDiagnostics.discover(context, root);
+            UPDATE_MAIN.post(() -> {
+                diagnosticWorker = null;
+                if (!diagnosticsActive(request)) return;
+                if (choices.isEmpty()) {
+                    diagnosticRequest = null;
+                    showMessage(GameDiagnostics.TITLE, "No game diagnostics available yet.");
+                } else {
+                    showDiagnostics(request, choices);
+                }
+            });
+        }, "DiagnosticDiscovery").start();
+    }
+
+    private void showDiagnostics(Object request, List<GameDiagnostics.Choice> choices) {
+        LinearLayout details = column();
+        details.setPadding(dp(24), dp(8), dp(24), 0);
+        details.addView(label("Shared diagnostics may contain local paths and, if included, an Android system trace.",
+                14, 0xFFA0AEC0));
+        CheckBox trace = new CheckBox(this);
+        trace.setText("Include Android system trace");
+        trace.setVisibility(View.GONE);
+        details.addView(trace);
+        String[] rows = choices.stream().map(GameDiagnostics.Choice::label).toArray(String[]::new);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(GameDiagnostics.TITLE)
+                .setSingleChoiceItems(rows, -1, (d, which) -> {
+                    trace.setChecked(false);
+                    trace.setVisibility(choices.get(which).canIncludeTrace() ? View.VISIBLE : View.GONE);
+                    ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                })
+                .setView(details)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Share", null)
+                .create();
+        diagnosticDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (diagnosticDialog == dialog) {
+                diagnosticDialog = null;
+                diagnosticRequest = null;
+            }
+        });
+        dialog.show();
+        Button share = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        share.setEnabled(false);
+        share.setOnClickListener(v -> {
+            int which = dialog.getListView().getCheckedItemPosition();
+            if (which < 0 || diagnosticWorker != null || !diagnosticsActive(request)) return;
+            diagnosticDialog = null;
+            dialog.dismiss();
+            shareDiagnostics(request, choices.get(which), trace.isChecked());
+        });
+    }
+
+    private void shareDiagnostics(Object request, GameDiagnostics.Choice choice, boolean includeTrace) {
+        diagnosticWorker = request;
+        Path cache = getCacheDir().toPath();
+        new Thread(() -> {
+            Path archive = null;
+            String error = null;
+            try {
+                archive = choice.archive(cache, includeTrace);
+            } catch (IOException | SecurityException e) {
+                android.util.Log.w("GravityPort", "Could not prepare game diagnostics", e);
+                error = "Game logs changed. Open diagnostics again.".equals(e.getMessage())
+                        ? e.getMessage() : "Could not read or package the selected diagnostics.";
+            }
+            Path result = archive;
+            String failure = error;
+            UPDATE_MAIN.post(() -> {
+                diagnosticWorker = null;
+                if (!diagnosticsActive(request)) return;
+                diagnosticRequest = null;
+                if (failure != null) {
+                    showMessage(GameDiagnostics.TITLE, failure);
+                    return;
+                }
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        this, getPackageName() + ".fileprovider", result.toFile());
+                Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri(GameDiagnostics.TITLE, uri));
+                try {
+                    if (send.resolveActivity(getPackageManager()) == null) throw new ActivityNotFoundException();
+                    startActivity(Intent.createChooser(send, GameDiagnostics.TITLE));
+                } catch (ActivityNotFoundException e) {
+                    showMessage(GameDiagnostics.TITLE, "No app can share the diagnostics ZIP.");
+                }
+            });
+        }, "DiagnosticArchive").start();
+    }
+
     private void addDiagnosticsSettings(LinearLayout diagnostics) {
         Button overlay = actionButton(diagnostics,
                 getString(R.string.menu_performance, PerformanceOverlay.read(prefs).label(this)), false, null);
@@ -975,7 +1098,7 @@ public class LauncherActivity extends Activity {
         } else {
             hint(diagnostics, "Medium and Full record a CSV.");
         }
-        hint(diagnostics, "Export logs or recorded CSVs from the in-game menu.");
+        hint(diagnostics, "Export the current log or recorded CSVs from the in-game menu. Use Share game diagnostics in the launcher for recent game logs and available Android exit details.");
 
         boolean advancedActive = prefs.getBoolean(P_PERF, false)
                 || (BuildConfig.GR_MALI_DIAGNOSTIC && (prefs.getBoolean(P_MALI_EXTRA_COUNTERS, false)
@@ -1417,6 +1540,7 @@ public class LauncherActivity extends Activity {
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setupProgress(col);
         col.addView(label("Import a game package", 26, fg));
+        addDiagnosticsButton(col);
         hint(col, "Choose the PKG and matching license from your legally owned PS Vita copy of Gravity Rush. Do not share either file.");
         actionButton(col, "Choose PKG", false, () -> openPicker(REQ_PKG));
         pkgLabel = label(pkgUri == null ? "No PKG selected" : "Selected: " + displayName(pkgUri), 13, dim);
@@ -1686,8 +1810,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void resetContentViews() {
+        dismissDiagnostics();
+        dismissInstalledSaves();
         renderedWork = null;
-        play = importSave = exportSave = buildOnDevice = updateButton = readyDriverDisclosure = null;
+        play = chooseSave = importSave = exportSave = buildOnDevice = updateButton = readyDriverDisclosure = null;
         importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
         driverStatus = driverInstallStatus = progressText = keysLabel = pkgLabel = licLabel = null;
         progressBar = null;
@@ -1698,6 +1824,7 @@ public class LauncherActivity extends Activity {
     private void refreshBuildTransferButtons() {
         boolean enabled = !isLauncherBusy();
         if (play != null) play.setEnabled(enabled);
+        if (chooseSave != null) chooseSave.setEnabled(enabled && installedSaveWorker == null);
         if (buildOnDevice != null) buildOnDevice.setEnabled(enabled);
         if (importSave != null) importSave.setEnabled(enabled);
         if (exportSave != null) exportSave.setEnabled(enabled);
@@ -2089,8 +2216,98 @@ public class LauncherActivity extends Activity {
         super.onBackPressed();
     }
 
+    private void dismissInstalledSaves() {
+        installedSaveRequest = null;
+        if (installedSaveDialog != null) {
+            installedSaveDialog.dismiss();
+            installedSaveDialog = null;
+        }
+    }
+
+    private boolean installedSavesActive(Object request) {
+        return installedSaveRequest == request && currentLauncher.get() == this && !isFinishing() && !isDestroyed();
+    }
+
+    private void chooseInstalledSave(boolean fromSetup) {
+        if (isLauncherBusy() || installedSaveWorker != null || currentLauncher.get() != this) return;
+        Object request = new Object();
+        installedSaveRequest = installedSaveWorker = request;
+        refreshBuildTransferButtons();
+        File root = new File(filesDir);
+        new Thread(() -> {
+            List<SaveTransfer.InstalledSlot> slots = null;
+            try {
+                slots = SaveTransfer.listInstalledSlots(root);
+            } catch (IOException | SecurityException e) {
+                android.util.Log.w("GravityPort", "Could not read installed saves", e);
+            }
+            List<SaveTransfer.InstalledSlot> result = slots;
+            UPDATE_MAIN.post(() -> {
+                installedSaveWorker = null;
+                refreshBuildTransferButtons();
+                if (!installedSavesActive(request)) return;
+                if (result == null || result.isEmpty()) {
+                    installedSaveRequest = null;
+                    showMessage("Choose a save", result == null
+                            ? "Could not read installed saves." : "No playable saves found.");
+                } else {
+                    showInstalledSaves(request, result, fromSetup);
+                }
+            });
+        }, "InstalledSaveScan").start();
+    }
+
+    private void showInstalledSaves(Object request, List<SaveTransfer.InstalledSlot> slots, boolean fromSetup) {
+        String[] rows = slots.stream().map(SaveTransfer.InstalledSlot::label).toArray(String[]::new);
+        TextView explanation = label("Press Continue in the game to load this save once.", 14, 0xFFA0AEC0);
+        explanation.setPadding(dp(24), dp(8), dp(24), 0);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Choose a save")
+                .setSingleChoiceItems(rows, -1, (d, which) ->
+                        ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true))
+                .setView(explanation)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Play selected save", null)
+                .create();
+        installedSaveDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (installedSaveDialog == dialog) {
+                installedSaveDialog = null;
+                installedSaveRequest = null;
+            }
+        });
+        dialog.show();
+        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        confirm.setEnabled(false);
+        confirm.setOnClickListener(v -> {
+            int which = dialog.getListView().getCheckedItemPosition();
+            if (which < 0 || !installedSavesActive(request)) return;
+            dismissInstalledSaves();
+            startGame(slots.get(which).id(), fromSetup);
+        });
+    }
+
     private void startGame() {
+        startGame(-1, false);
+    }
+
+    private boolean gameProcessRunning() {
+        ActivityManager manager = getSystemService(ActivityManager.class);
+        if (manager == null) return false;
+        List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+        if (processes == null) return false;
+        String gameProcess = getPackageName() + ":game";
+        for (ActivityManager.RunningAppProcessInfo process : processes) {
+            if (gameProcess.equals(process.processName)) return true;
+        }
+        return false;
+    }
+
+    private void startGame(int startupSlot, boolean fromSetup) {
         if (isLauncherBusy()) return;
+        if (startupSlot >= 0 && gameProcessRunning()) {
+            showMessage("Choose a save", MainActivity.SELECTED_SAVE_REQUIRES_QUIT);
+            return;
+        }
         if (!hasGameData()) {
             buildImportUi();
             return;
@@ -2101,14 +2318,19 @@ public class LauncherActivity extends Activity {
             return;
         }
         writeSettingsFile();
-        launchGame(rate);
+        if (fromSetup) {
+            prefs.edit().putBoolean(P_SETUP_COMPLETE, true).remove("setup_step").apply();
+            buildUi();
+        }
+        launchGame(rate, startupSlot);
     }
 
-    private void launchGame(int rate) {
+    private void launchGame(int rate, int startupSlot) {
         Class<?> cls = BuildConfig.GR_BOOTSTRAP || rate == 30 ? Game30Activity.class :
                 rate == 60 ? Game60Activity.class : Game120Activity.class;
         Intent i = new Intent(this, cls);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (startupSlot >= 0) i.putExtra(MainActivity.EXTRA_STARTUP_SAVE_SLOT, startupSlot);
         if (BuildConfig.GR_BOOTSTRAP) i.putExtra(MainActivity.EXTRA_PREPARED_FPS, rate);
         if (BuildConfig.GR_MALI_DIAGNOSTIC) {
             i.putExtra(MainActivity.EXTRA_PERFORMANCE_CAPTURE, PerformanceCapture.read(prefs).id);
@@ -2120,7 +2342,6 @@ public class LauncherActivity extends Activity {
             }
         }
         startActivity(i);
-        finish();
     }
 
     private void chooseLocalBuild() {
@@ -2169,6 +2390,7 @@ public class LauncherActivity extends Activity {
         hero.addView(icon, iconSize);
         hero.addView(label("Set up Gravity Rush", 28, Color.WHITE));
         col.addView(hero);
+        addDiagnosticsButton(col);
         hint(col, "Import a dump you made from your legally owned PS Vita copy of Gravity Rush. The app does not include or download the game.");
         hint(col, "Only PCSA00011 version 01.01 is supported. Do not upload or share your dump, license, or compiled builds.");
         LinearLayout dump = card(col);

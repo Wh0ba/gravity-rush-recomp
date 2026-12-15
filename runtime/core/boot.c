@@ -46,6 +46,7 @@ int rt_boot(const RtBootConfig *cfg) {
         return 3;
     }
     watchdog_start();
+    rt_savedata_set_startup_slot(cfg->startup_save_slot);
     kthread_run_main();
     return kthread_wait_all();
 }

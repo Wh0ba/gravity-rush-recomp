@@ -344,6 +344,19 @@ void plat_get_input(PlatInput *out) {
     SDL_UnlockMutex(g_in_lock);
 }
 
+int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
+                        uint32_t count, int32_t focus_id) {
+    (void)request; (void)mode; (void)slots; (void)count; (void)focus_id;
+    return PLAT_SAVE_AUTO;
+}
+
+int plat_savedata_poll(uint64_t request, int *overwrite_confirmed) {
+    (void)request; (void)overwrite_confirmed;
+    return PLAT_SAVE_CANCEL;
+}
+
+void plat_savedata_close(uint64_t request) { (void)request; }
+
 void plat_pump_events(void) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {

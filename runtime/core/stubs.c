@@ -2,6 +2,7 @@
  * (savedata on a host dir), Net/NetCtl/Http/Ssl (no network), Np, NpTrophy (signed out, trophies
  * logged), minimal CommonDialog (immediately finished/OK; runtime/media may override). */
 #include "rt.h"
+#include "../platform.h"
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -9,8 +10,11 @@
 #include <time.h>
 #ifdef _WIN32
 #  include <direct.h>
+#  include <io.h>
 #  define mkdir1(p) _mkdir(p)
 #else
+#  include <fcntl.h>
+#  include <unistd.h>
 #  define mkdir1(p) mkdir((p), 0777)
 #endif
 
@@ -51,37 +55,121 @@ static void mkparents(const char *path) {
     for (char *p = tmp + 1; *p; p++) if (*p == '/') { *p = 0; mkdir1(tmp); *p = '/'; }
 }
 #define SLOTPARAM_SIZE 0x34C
+#define SAVE_SLOT_COUNT 20
 static void slot_file(char *out, size_t cap, uint32_t id) { snprintf(out, cap, "%s/save/sce_sys/slot%u.bin", io_data_root(), id); }
-/* Vita / Vita3K savedata folders keep all slot params in one sce_sys/sdslot.dat: "SDSL" header page (0x400 bytes, per-slot used bytes at 0x200),
- * then 256 slots of 0x400 bytes at 0x400 + id*0x400, each starting with a SceAppUtilSlotParam (same 0x34C layout as our slot<N>.bin:
- * status, title[64], subtitle[128], detail[512], iconPath[64], userParam, sizeKiB, SceDateTime @0x30C). A copied Vita3K folder works as is:
- * slot<N>.bin (written by this runtime) wins, sdslot.dat is the fallback. Returns true if the slot exists; out gets SLOTPARAM_SIZE bytes
- * (status forced 0 = valid, GRSLOT2 marker set) when out != NULL. */
-static bool sdslot_param(uint32_t id, uint8_t *out) {
-    if (id >= 256) return false;
-    char sf[1024]; snprintf(sf, sizeof sf, "%s/save/sce_sys/sdslot.dat", io_data_root());
-    FILE *f = fopen(sf, "rb"); if (!f) return false;
-    uint8_t hdr[8]; uint8_t sp[SLOTPARAM_SIZE]; bool ok = false;
-    if (fread(hdr, 1, 8, f) == 8 && memcmp(hdr, "SDSL", 4) == 0 && fseek(f, 0x400 + (long)id * 0x400, SEEK_SET) == 0
-        && fread(sp, 1, sizeof sp, f) == sizeof sp) {
-        for (size_t i = 0; i < sizeof sp && !ok; i++) if (sp[i]) ok = true;
-        if (ok) { uint16_t y; memcpy(&y, sp + 0x30C, 2); if (sp[4] == 0 && y == 0) ok = false; }   /* empty title and no date = unused slot */
+
+static void payload_file(char *out, size_t cap, uint32_t id) { snprintf(out, cap, "%s/save/data%04u.bin", io_data_root(), id); }
+
+static bool save_entry_exists(const char *path) {
+    struct stat st;
+#ifdef _WIN32
+    return stat(path, &st) == 0;
+#else
+    return lstat(path, &st) == 0;
+#endif
+}
+
+static FILE *save_open_regular(const char *path, uint64_t *size, bool *missing) {
+#ifdef _WIN32
+    FILE *f = fopen(path, "rb");
+#else
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "rb");
+    if (!f && fd >= 0) { close(fd); return NULL; }
+#endif
+    if (!f) {
+        if (missing && errno == ENOENT) {
+#ifdef _WIN32
+            *missing = true;
+#else
+            /* A dangling native entry is not a missing native entry. */
+            struct stat st;
+            *missing = lstat(path, &st) != 0 && errno == ENOENT;
+#endif
+        }
+        return NULL;
     }
+#ifdef _WIN32
+    struct __stat64 st;
+    bool regular = _fstat64(_fileno(f), &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFREG;
+#else
+    struct stat st;
+    bool regular = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+    if (!regular) { fclose(f); return NULL; }
+    if (size) *size = (uint64_t)st.st_size;
+    return f;
+}
+
+static bool slot_has_title_or_year(const uint8_t *param) {
+    return param[4] || param[0x30C] || param[0x30D];
+}
+
+enum SlotReadMode { SLOT_LEGACY, SLOT_REGULAR, SLOT_STRICT };
+
+/* sdslot.dat coordinates: "SDSL" header, per-slot used bytes at 0x200,
+ * 0x400-byte entries at 0x400 + id*0x400, each starting with the slot parameter. */
+static bool sdslot_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool *occupied) {
+    if (id >= 256) return false;
+    char sf[1024]; save_path(sf, sizeof sf, "sce_sys/sdslot.dat");
+    FILE *f = mode == SLOT_LEGACY ? fopen(sf, "rb") : save_open_regular(sf, NULL, NULL);
+    if (!f) return false;
+
+    uint8_t hdr[8], scratch[SLOTPARAM_SIZE];
+    uint8_t *param = out ? out : scratch;
+    bool ok = fread(hdr, 1, sizeof hdr, f) == sizeof hdr && memcmp(hdr, "SDSL", 4) == 0;
+    if (ok && mode == SLOT_STRICT) {
+        int used = fseek(f, 0x200 + (long)id, SEEK_SET) == 0 ? fgetc(f) : EOF;
+        ok = used != EOF && used != 0;
+        if (occupied) *occupied = ok;
+    }
+    ok = ok && fseek(f, 0x400 + (long)id * 0x400, SEEK_SET) == 0
+         && fread(param, 1, SLOTPARAM_SIZE, f) == SLOTPARAM_SIZE && slot_has_title_or_year(param);
     fclose(f);
-    if (ok && out) { memcpy(out, sp, sizeof sp); memset(out, 0, 4); memcpy(out + 0x31C, "GRSLOT2", 8); }
+    if (ok && out) {
+        memset(out, 0, 4);
+        memcpy(out + 0x31C, "GRSLOT2", 8);
+    }
     return ok;
 }
-/* Read slot <id>'s param (SLOTPARAM_SIZE bytes, status normalised to 0). false = slot does not exist. */
-static bool slot_read_param(uint32_t id, uint8_t *out) {
+
+/* Regular reads preserve legacy metadata decoding but reject non-regular files.
+ * Strict loads require a valid native record, or a used table record if absent. */
+static bool slot_read_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool *native) {
     char sf[1024]; slot_file(sf, sizeof sf, id);
-    FILE *f = fopen(sf, "rb");
-    if (f) {
-        size_t n = fread(out, 1, SLOTPARAM_SIZE, f); fclose(f);
-        if (n < SLOTPARAM_SIZE) memset(out + n, 0, SLOTPARAM_SIZE - n);
-        if (memcmp(out + 0x31C, "GRSLOT2", 8) != 0) memset(out, 0, 4);   /* legacy file: always valid */
-        return true;
+    bool missing = false, strict = mode == SLOT_STRICT;
+    uint64_t size;
+    FILE *f = mode == SLOT_LEGACY ? fopen(sf, "rb") : save_open_regular(sf, &size, &missing);
+    if (native) *native = f != NULL;
+    if (!f) return (!strict || missing) && sdslot_param(id, out, mode, NULL);
+
+    size_t n = strict && size != SLOTPARAM_SIZE ? 0 : fread(out, 1, SLOTPARAM_SIZE, f);
+    fclose(f);
+    if (n < SLOTPARAM_SIZE) {
+        if (strict) return false;
+        memset(out + n, 0, SLOTPARAM_SIZE - n);
     }
-    return sdslot_param(id, out);
+    bool marked = memcmp(out + 0x31C, "GRSLOT2", 8) == 0;
+    if (strict && (!slot_has_title_or_year(out) || (marked && (out[0] || out[1] || out[2] || out[3]))))
+        return false;
+    if (!marked) memset(out, 0, 4);    /* Legacy native files stored status 1. */
+    return true;
+}
+
+static bool slot_is_loadable(uint32_t id, uint8_t *param, bool *native) {
+    if (id >= SAVE_SLOT_COUNT || !slot_read_param(id, param, SLOT_STRICT, native)) return false;
+
+    char path[1024]; payload_file(path, sizeof path, id);
+    uint64_t size;
+    FILE *f = save_open_regular(path, &size, NULL);
+    if (!f) return false;
+    uint8_t header[16];
+    bool ok = fread(header, 1, sizeof header, f) == sizeof header && memcmp(header, "ggdL", 4) == 0;
+    fclose(f);
+    if (!ok) return false;
+    uint32_t declared = (uint32_t)header[8] | (uint32_t)header[9] << 8
+                      | (uint32_t)header[10] << 16 | (uint32_t)header[11] << 24;
+    return declared > sizeof header && declared <= size;
 }
 static void au_DataSave(GuestCtx *c) {
     /* (SceAppUtilSaveDataFileSlot *slot, SceAppUtilSaveDataDataSaveItem *items, uint num, mountPoint, SceSize *requiredKiB) */
@@ -131,7 +219,7 @@ static void au_DataSave(GuestCtx *c) {
 }
 static void au_SlotGetParam(GuestCtx *c) {
     uint8_t sp[SLOTPARAM_SIZE];
-    bool ok = slot_read_param(ARG(0), sp);
+    bool ok = slot_read_param(ARG(0), sp, SLOT_LEGACY, NULL);
     RT_LOGI("savedata: SlotGetParam(slot %u) -> %s", ARG(0), ok ? "found" : "SLOT_NOT_FOUND");
     if (!ok) { RET(0x80100641); return; }   /* SLOT_NOT_FOUND */
     if (ARG(1)) memcpy(G2H(ARG(1)), sp, SLOTPARAM_SIZE);
@@ -140,7 +228,7 @@ static void au_SlotGetParam(GuestCtx *c) {
 static void au_SlotSetParam(GuestCtx *c) {
     char sf[1024]; slot_file(sf, sizeof sf, ARG(0));
     struct stat st;
-    if (stat(sf, &st) != 0 && !sdslot_param(ARG(0), NULL)) { RET(0x80100641); return; }
+    if (stat(sf, &st) != 0 && !sdslot_param(ARG(0), NULL, SLOT_LEGACY, NULL)) { RET(0x80100641); return; }
     mkparents(sf);
     FILE *f = fopen(sf, "wb");
     if (f && ARG(1)) fwrite(G2H(ARG(1)), 1, SLOTPARAM_SIZE, f);
@@ -217,7 +305,7 @@ static void trophy_Unlock(GuestCtx *c) {
 }
 
 /* ---------------- CommonDialog (minimal) ---------------- */
-static int g_dlg_status[4];   /* 0 msg, 1 savedata, 2 netcheck, 3 trophy setup */
+static int g_dlg_status[3];   /* 0 msg, 1 netcheck, 2 trophy setup */
 static void dlg_init(GuestCtx *c, int k, const char *what) { RT_LOGI("%s (auto-finished)", what); g_dlg_status[k] = 2; RET(0); }
 static void msg_Init(GuestCtx *c) {
     /* SceMsgDialogParam: ... userMsgParam @+0x24 -> {buttonType, const char *msg} ; log the text */
@@ -228,66 +316,304 @@ static void msg_Init(GuestCtx *c) {
  * 5 error code, 6 progress), dispType @0x54 (1 save, 2 load), listParam* @0x5c.
  * ListParam: items* @0, num @4, focusPos @8, focusId @0xC; item = 16 bytes {slotId, ...}.
  * Result: mode @0, result @4 (0 ok, 1 cancel, 2 abort), buttonId @8, slotId @0xC, slotInfo* @0x10
- * (SlotInfo {isExist, slotParam*}). The list dialog is auto-answered: LOAD picks the newest existing slot,
- * SAVE picks the focused slot (or the first item). */
-static uint32_t g_sd_mode, g_sd_disp, g_sd_list;
+ * (SlotInfo {isExist, slotParam*}). */
+enum { SD_OK, SD_USER_CANCELED, SD_ABORTED };
+enum { SD_IDLE, SD_RUNNING, SD_FINISHED };
+static pthread_mutex_t g_sd_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_sd_next_request;
+static int32_t g_sd_startup_slot = -1;
+static struct {
+    uint64_t request;
+    uint32_t offered;
+    uint32_t mode, display, outcome, slot;
+    int status;
+    bool exists, slot_info_pending, subclosed;
+    uint8_t param[SLOTPARAM_SIZE];
+} g_sd;
+
+void rt_savedata_set_startup_slot(int32_t slot) {
+    pthread_mutex_lock(&g_sd_lock);
+    g_sd_startup_slot = slot;
+    pthread_mutex_unlock(&g_sd_lock);
+}
+
+static void sd_close(void) {
+    if (g_sd.request) {
+        plat_savedata_close(g_sd.request);
+        g_sd.request = 0;
+    }
+}
+
+static void sd_finish(uint32_t outcome) {
+    g_sd.status = SD_FINISHED;
+    g_sd.outcome = outcome;
+    if (outcome != SD_OK) {
+        g_sd.slot = 0;
+        g_sd.exists = false;
+    }
+}
+
+static uint64_t slot_mtime(const uint8_t *param) {
+    uint16_t dt[6]; memcpy(dt, param + 0x30C, sizeof dt);
+    return ((((((uint64_t)dt[0] * 13 + dt[1]) * 32 + dt[2]) * 24 + dt[3]) * 60 + dt[4]) * 60 + dt[5]);
+}
+
+static bool slot_save_info(uint32_t id, uint8_t *param, bool *exists, bool *native) {
+    char file[1024];
+    slot_file(file, sizeof file, id);
+    bool missing = false;
+    FILE *f = save_open_regular(file, NULL, &missing);
+    *native = f != NULL;
+    if (f) {
+        *exists = fread(param, 1, SLOTPARAM_SIZE, f) == SLOTPARAM_SIZE;
+        fclose(f);
+        if (*exists && memcmp(param + 0x31C, "GRSLOT2", 8) != 0) memset(param, 0, 4);
+        return true;
+    }
+    if (!missing && save_entry_exists(file)) {
+        *exists = false;
+        return true;
+    }
+    bool used = false;
+    *exists = sdslot_param(id, param, SLOT_STRICT, &used);
+    if (used) return true;
+    payload_file(file, sizeof file, id);
+    return save_entry_exists(file);
+}
+
+/* Desktop preserves the old fallback, including guest IDs outside the picker range. */
+static void sd_resolve_auto(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus) {
+    if (count) {
+        g_sd.slot = R32(c, items);
+        if (g_sd.display == 2) {
+            uint64_t best = 0;
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t id = R32(c, items + i * 16);
+                uint8_t param[SLOTPARAM_SIZE];
+                if (!slot_read_param(id, param, SLOT_LEGACY, NULL)) continue;
+                uint64_t key = slot_mtime(param);
+                if (!g_sd.exists || key > best) {
+                    best = key;
+                    g_sd.slot = id;
+                    g_sd.exists = true;
+                    memcpy(g_sd.param, param, sizeof param);
+                }
+            }
+            return;
+        }
+        if (kind != 6) focus = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            if (R32(c, items + i * 16) == focus) { g_sd.slot = focus; break; }
+        }
+    }
+    g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_LEGACY, NULL);
+}
+
+static int sd_begin(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus,
+                    int32_t startup_slot) {
+    uint32_t seen = 0;
+    if (startup_slot >= 0) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (R32(c, items + i * 16) != (uint32_t)startup_slot) continue;
+            if (slot_is_loadable(startup_slot, g_sd.param, NULL)) {
+                g_sd.slot = startup_slot;
+                g_sd.exists = true;
+                return SD_OK;
+            }
+            break;
+        }
+        RT_LOGW("savedata: startup slot %u unavailable", (uint32_t)startup_slot);
+        return SD_USER_CANCELED;
+    }
+
+    PlatSaveSlot rows[SAVE_SLOT_COUNT];
+    uint32_t num = 0;
+    int32_t focus_id = -1;
+    bool have_newest = false;
+    uint64_t newest = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t id = R32(c, items + i * 16);
+        if (id >= SAVE_SLOT_COUNT || (seen & (1u << id))) continue;
+        seen |= 1u << id;
+
+        uint8_t param[SLOTPARAM_SIZE];
+        bool exists, occupied, native;
+        if (g_sd.display == 2) {
+            if (!slot_is_loadable(id, param, &native)) continue;
+            occupied = exists = true;
+        } else {
+            occupied = slot_save_info(id, param, &exists, &native);
+        }
+        PlatSaveSlot *row = &rows[num++];
+        row->id = id;
+        row->occupied = occupied;
+        if (native && exists) memcpy(row->label, param + 4, sizeof row->label);
+        else memset(row->label, 0, sizeof row->label);
+        g_sd.offered |= 1u << id;
+
+        if (num == 1 || (kind == 8 && id == focus)) focus_id = id;
+        if (kind == 6 && occupied) {
+            uint64_t key = exists ? slot_mtime(param) : 0;
+            if (!have_newest || key > newest) {
+                have_newest = true;
+                newest = key;
+                focus_id = id;
+            }
+        }
+    }
+
+    uint64_t request = ++g_sd_next_request;
+    switch (plat_savedata_begin(request, g_sd.display, rows, num, focus_id)) {
+    case PLAT_SAVE_PENDING:
+        g_sd.request = request;
+        g_sd.status = SD_RUNNING;
+        return SD_OK;
+    case PLAT_SAVE_AUTO:
+        sd_resolve_auto(c, items, count, kind, focus);
+        return SD_OK;
+    default:
+        return SD_USER_CANCELED;
+    }
+}
+
 static void sd_capture(GuestCtx *c, const char *what) {
     uint32_t p = ARG(0);
     if (!p) { RET(0x80100600); return; }
-    g_sd_mode = R32(c, p + 0x50); g_sd_disp = R32(c, p + 0x54); g_sd_list = R32(c, p + 0x5c);
-    RT_LOGI("%s: mode %u disp %u list %08x (auto-finished)", what, g_sd_mode, g_sd_disp, g_sd_list);
-    g_dlg_status[1] = 2; RET(0);
-}
-static void sd_Init(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogInit"); }
-static void sd_Continue(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogContinue"); }
-static bool slot_mtime(uint32_t id, uint64_t *key) {
-    uint8_t sp[SLOTPARAM_SIZE];
-    if (!slot_read_param(id, sp)) return false;
-    uint16_t dt[6]; memcpy(dt, sp + 0x30C, sizeof dt);
-    *key = ((((((uint64_t)dt[0] * 13 + dt[1]) * 32 + dt[2]) * 24 + dt[3]) * 60 + dt[4]) * 60 + dt[5]);
-    return true;
-}
-static void sd_Result(GuestCtx *c) {
-    uint32_t r = ARG(0);
-    if (!r) { RET(0x80100600); return; }
-    uint32_t slot = 0, items = 0, num = 0, focus = 0;
-    if (g_sd_mode == 2 && g_sd_list) {
-        items = R32(c, g_sd_list); num = R32(c, g_sd_list + 4);
-        if (R32(c, g_sd_list + 8) == 6) focus = R32(c, g_sd_list + 0xC);
-        slot = num && items ? R32(c, items) : 0;
-        if (g_sd_disp == 2) {            /* LOAD: newest existing slot */
-            uint64_t best = 0; bool any = false;
-            for (uint32_t i = 0; i < num; i++) {
-                uint32_t id = R32(c, items + i * 16); uint64_t k;
-                if (slot_mtime(id, &k) && (!any || k > best)) { any = true; best = k; slot = id; }
-            }
-        } else {                          /* SAVE: focused slot if listed */
-            for (uint32_t i = 0; i < num; i++) if (R32(c, items + i * 16) == focus) slot = focus;
+    pthread_mutex_lock(&g_sd_lock);
+    sd_close();
+    g_sd.mode = R32(c, p + 0x50);
+    g_sd.display = R32(c, p + 0x54);
+    g_sd.status = SD_FINISHED;
+    g_sd.offered = 0;
+    g_sd.slot = 0;
+    g_sd.exists = false;
+    g_sd.slot_info_pending = g_sd.mode != 2;
+    g_sd.subclosed = false;
+    uint32_t list = g_sd.mode == 2 ? R32(c, p + 0x5c) : 0;
+    uint32_t items = list ? R32(c, list) : 0;
+    uint32_t count = items ? R32(c, list + 4) : 0;
+    uint32_t kind = list ? R32(c, list + 8) : 0;
+    uint32_t focus = list ? R32(c, list + 0xc) : 0;
+    if (g_sd.mode == 2 && (g_sd.display == 1 || g_sd.display == 2)) {
+        int32_t startup_slot = -1;
+        if (g_sd.display == 2) {
+            startup_slot = g_sd_startup_slot;
+            g_sd_startup_slot = -1;
         }
+        g_sd.outcome = sd_begin(c, items, count, kind, focus, startup_slot);
+    } else {
+        if (!g_sd.slot_info_pending) sd_resolve_auto(c, items, count, kind, focus);
+        g_sd.outcome = SD_OK;
     }
-    W32(c, r, g_sd_mode); W32(c, r + 4, 0); W32(c, r + 8, 1); W32(c, r + 0xC, slot);
-    uint32_t si = R32(c, r + 0x10);
-    int exists = 0;
-    if (si) {
-        uint8_t spd[SLOTPARAM_SIZE];
-        exists = slot_read_param(slot, spd);
-        W32(c, si, exists);
-        uint32_t sp = R32(c, si + 4);
-        if (sp && exists) memcpy(G2H(sp), spd, SLOTPARAM_SIZE);
-    }
-    RT_LOGI("sceSaveDataDialogGetResult: mode %u -> slot %u exists %d", g_sd_mode, slot, exists);
+    RT_LOGI("%s: mode %u disp %u list %08x status %d", what, g_sd.mode, g_sd.display, list, g_sd.status);
+    pthread_mutex_unlock(&g_sd_lock);
     RET(0);
 }
-static void nc_Init(GuestCtx *c) { dlg_init(c, 2, "sceNetCheckDialogInit"); }
-static void tr_Init(GuestCtx *c) { dlg_init(c, 3, "sceNpTrophySetupDialogInit"); }
+
+static void sd_Init(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogInit"); }
+static void sd_Continue(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogContinue"); }
+
+static void sd_poll(void) {
+    if (g_sd.status != SD_RUNNING) return;
+    int confirmed = 0;
+    int slot = plat_savedata_poll(g_sd.request, &confirmed);
+    if (slot == PLAT_SAVE_PENDING) return;
+    if (slot >= 0 && slot < SAVE_SLOT_COUNT && (g_sd.offered & (1u << slot))) {
+        if (g_sd.display == 2) {
+            if (!slot_is_loadable(slot, g_sd.param, NULL)) goto cancel;
+            g_sd.exists = true;
+        } else {
+            bool native;
+            bool occupied = slot_save_info(slot, g_sd.param, &g_sd.exists, &native);
+            if (occupied && !confirmed) goto cancel;
+        }
+        g_sd.slot = slot;
+        sd_finish(SD_OK);
+        return;
+    }
+
+cancel:
+    sd_finish(SD_USER_CANCELED);
+}
+
+static void sd_Status(GuestCtx *c) {
+    pthread_mutex_lock(&g_sd_lock);
+    sd_poll();
+    RET(g_sd.status);
+    pthread_mutex_unlock(&g_sd_lock);
+}
+
+static void sd_Result(GuestCtx *c) {
+    uint32_t r = ARG(0);
+    pthread_mutex_lock(&g_sd_lock);
+    if (g_sd.status == SD_RUNNING) {
+        RET(0x80020410);
+    } else if (!r) {
+        RET(0x80100600);
+    } else {
+        W32(c, r, g_sd.mode);
+        W32(c, r + 4, g_sd.outcome);
+        W32(c, r + 8, g_sd.outcome == SD_OK && !g_sd.subclosed);
+        W32(c, r + 0xc, g_sd.slot);
+        uint32_t si = R32(c, r + 0x10);
+        if (si) {
+            if (g_sd.slot_info_pending) {
+                g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_REGULAR, NULL);
+                g_sd.slot_info_pending = false;
+            }
+            W32(c, si, g_sd.exists);
+            uint32_t sp = R32(c, si + 4);
+            if (sp && g_sd.exists) memcpy(G2H(sp), g_sd.param, SLOTPARAM_SIZE);
+        }
+        sd_close();
+        RT_LOGI("sceSaveDataDialogGetResult: mode %u -> slot %u exists %d", g_sd.mode, g_sd.slot, g_sd.exists);
+        RET(0);
+    }
+    pthread_mutex_unlock(&g_sd_lock);
+}
+
+static void sd_Abort(GuestCtx *c) {
+    pthread_mutex_lock(&g_sd_lock);
+    if (g_sd.request) {
+        sd_close();
+        sd_finish(SD_ABORTED);
+    }
+    pthread_mutex_unlock(&g_sd_lock);
+    RET(0);
+}
+
+static void sd_SubClose(GuestCtx *c) {
+    pthread_mutex_lock(&g_sd_lock);
+    if (g_sd.status == SD_RUNNING) {
+        sd_close();
+        sd_finish(SD_OK);
+        g_sd.subclosed = true;    /* Programmatic close did not press a button. */
+    }
+    pthread_mutex_unlock(&g_sd_lock);
+    RET(0);
+}
+
+static void sd_Term(GuestCtx *c) {
+    pthread_mutex_lock(&g_sd_lock);
+    sd_close();
+    g_sd.status = SD_IDLE;
+    g_sd.mode = 0;
+    g_sd.outcome = SD_OK;
+    g_sd.slot = 0;
+    g_sd.exists = false;
+    g_sd.slot_info_pending = false;
+    g_sd.subclosed = false;
+    pthread_mutex_unlock(&g_sd_lock);
+    RET(0);
+}
+static void nc_Init(GuestCtx *c) { dlg_init(c, 1, "sceNetCheckDialogInit"); }
+static void tr_Init(GuestCtx *c) { dlg_init(c, 2, "sceNpTrophySetupDialogInit"); }
 static void msg_Status(GuestCtx *c) { RET(g_dlg_status[0]); }
-static void sd_Status(GuestCtx *c) { RET(g_dlg_status[1]); }
-static void nc_Status(GuestCtx *c) { RET(g_dlg_status[2]); }
-static void tr_Status(GuestCtx *c) { RET(g_dlg_status[3]); }
+static void nc_Status(GuestCtx *c) { RET(g_dlg_status[1]); }
+static void tr_Status(GuestCtx *c) { RET(g_dlg_status[2]); }
 static void msg_Term(GuestCtx *c) { g_dlg_status[0] = 0; RET(0); }
-static void sd_Term(GuestCtx *c) { g_dlg_status[1] = 0; RET(0); }
-static void nc_Term(GuestCtx *c) { g_dlg_status[2] = 0; RET(0); }
-static void tr_Term(GuestCtx *c) { g_dlg_status[3] = 0; RET(0); }
+static void nc_Term(GuestCtx *c) { g_dlg_status[1] = 0; RET(0); }
+static void tr_Term(GuestCtx *c) { g_dlg_status[2] = 0; RET(0); }
 static void msg_Result(GuestCtx *c) {
     /* SceMsgDialogResult {int mode; int result; int buttonId; ...} */
     if (ARG(0)) { W32(c, ARG(0) + 4, 0); W32(c, ARG(0) + 8, 1); }   /* OK / YES */
@@ -295,7 +621,6 @@ static void msg_Result(GuestCtx *c) {
 }
 static void nc_Result(GuestCtx *c) { if (ARG(0)) W32(c, ARG(0), 1); RET(0); }   /* USER_CANCELED */
 static void tr_Result(GuestCtx *c) { if (ARG(0)) W32(c, ARG(0), 0); RET(0); }
-static void sd_SubStatus(GuestCtx *c) { RET(2); }
 
 const RtExport rt_exports_core_stubs[] = {
     E(sceSysmoduleLoadModule, sm_Load), E(sceSysmoduleUnloadModule, ret0), E(sceSysmoduleIsLoaded, sm_IsLoaded),
@@ -342,8 +667,8 @@ const RtExport rt_exports_core_stubs[] = {
     E(sceCommonDialogUpdate, ret0), E(sceCommonDialogSetConfigParam, ret0),
     E(sceMsgDialogInit, msg_Init), E(sceMsgDialogGetStatus, msg_Status), E(sceMsgDialogGetResult, msg_Result), E(sceMsgDialogTerm, msg_Term),
     E(sceSaveDataDialogInit, sd_Init), E(sceSaveDataDialogGetStatus, sd_Status), E(sceSaveDataDialogGetResult, sd_Result),
-    E(sceSaveDataDialogTerm, sd_Term), E(sceSaveDataDialogAbort, ret0), E(sceSaveDataDialogContinue, sd_Continue),
-    E(sceSaveDataDialogFinish, ret0), E(sceSaveDataDialogSubClose, ret0), E(sceSaveDataDialogGetSubStatus, sd_SubStatus),
+    E(sceSaveDataDialogTerm, sd_Term), E(sceSaveDataDialogAbort, sd_Abort), E(sceSaveDataDialogContinue, sd_Continue),
+    E(sceSaveDataDialogFinish, ret0), E(sceSaveDataDialogSubClose, sd_SubClose), E(sceSaveDataDialogGetSubStatus, sd_Status),
     E(sceNetCheckDialogInit, nc_Init), E(sceNetCheckDialogGetStatus, nc_Status), E(sceNetCheckDialogGetResult, nc_Result),
     E(sceNetCheckDialogTerm, nc_Term), E(sceNetCheckDialogAbort, ret0),
     E(sceNpTrophySetupDialogInit, tr_Init), E(sceNpTrophySetupDialogGetStatus, tr_Status),

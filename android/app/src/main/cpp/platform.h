@@ -30,6 +30,7 @@ const char *gr_platform_eboot_path(void);   /* <files>/eboot.bin.elf (decrypted 
 const char *gr_platform_prepared_guest_path(int *fps);  /* NULL when preparation is unavailable */
 #endif
 int  gr_platform_has_game_data(void);
+int32_t gr_platform_startup_save_slot(void);
 int  gr_platform_has_window(void);
 void gr_platform_toast(const char *msg);
 void gr_platform_init(struct android_app *app, int sensor_looper_id);

@@ -125,6 +125,7 @@ void        io_init(const char *app_root, const char *data_root);
 bool        io_translate(const char *guest_path, char *host, size_t hostsz);  /* device path -> host path */
 const char *io_app_root(void);
 const char *io_data_root(void);
+void        rt_savedata_set_startup_slot(int32_t slot);
 
 /* ---------------- misc ---------------- */
 void        rt_set_meta_dir(const char *dir);

@@ -21,6 +21,7 @@ typedef struct RtBootConfig {
     const char *meta_dir;     /* functions.json / missing_functions.txt; NULL = plat_meta_dir() */
     const char *log_dir;      /* runtime.log location; NULL = plat_data_root() */
     RtGuestModule guest;
+    int32_t startup_save_slot; /* -1 = no one-shot selection */
 } RtBootConfig;
 /* Loads everything, starts the guest main thread and pumps platform events on the calling
  * (host main) thread until the guest process exits. Returns the exit code. */

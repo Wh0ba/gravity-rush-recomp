@@ -1,5 +1,6 @@
 package com.gravityport.app;
 
+import android.app.ActivityManager;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -44,10 +45,12 @@ import android.app.AlertDialog;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /** Base game activity. The concrete subclasses (Game30Activity / Game60Activity) load the matching native library
@@ -56,9 +59,22 @@ import java.util.function.Consumer;
 public class MainActivity extends NativeActivity {
 
     private static final String LOG_FILE_NAME = "gravityport.log";
+    private String diagnosticRunId;
+
+    private String diagnosticRunId() {
+        return diagnosticRunId;
+    }
     static final String EXTRA_GPU_DRIVER_ID = "gpu_driver_id";
     static final String EXTRA_PREPARED_FPS = "prepared_fps";
     static final String EXTRA_PERFORMANCE_CAPTURE = "performance_capture";
+    static final String EXTRA_STARTUP_SAVE_SLOT = "startup_save_slot";
+    static final String SELECTED_SAVE_REQUIRES_QUIT =
+            "Quit the running game from its menu, then choose the save again.";
+    private int startupSaveSlot = -1;
+
+    private int startupSaveSlot() {
+        return startupSaveSlot;
+    }
 
     private String[] preparedGameSpec() {
         if (!BuildConfig.GR_BOOTSTRAP) return null;
@@ -93,6 +109,7 @@ public class MainActivity extends NativeActivity {
     private GamePerformance performance;
     private boolean resumed;
     private AlertDialog menuDialog;
+    private SavePicker savePicker;
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
 
@@ -115,6 +132,78 @@ public class MainActivity extends NativeActivity {
     private native String nativeGraphicsDriver();
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
+    private native boolean nativeIsSavePickerPending(long request);
+    private native void nativeSavePickerResult(long request, int slot, boolean overwriteConfirmed);
+
+    // Native requests may have closed before the posted UI work runs.
+    private void showSavePicker(long request, int mode, int focusId, int[] ids, int[] occupied, byte[][] labels) {
+        runOnUiThread(() -> {
+            if (!nativeIsSavePickerPending(request) || ownsSavePicker(request)) return;
+            if (!resumed || isFinishing() || isDestroyed() || getWindow().getDecorView().getWindowToken() == null) {
+                replyToSavePicker(request, -1, false);
+                return;
+            }
+            boolean replacing = savePicker != null;
+            clearSavePicker();
+            if (ids.length == 0) {
+                Toast.makeText(this, "No save slots available.", Toast.LENGTH_SHORT).show();
+                replyToSavePicker(request, -1, false);
+                if (replacing) restoreAfterSavePicker();
+                return;
+            }
+
+            savePicker = new SavePicker(this, request, mode == 1, focusId, ids, occupied, labels,
+                    (slot, overwrite) -> finishSavePicker(request, slot, overwrite));
+            if (menuDialog != null) menuDialog.dismiss();
+            if (touchControls != null) touchControls.hide();
+            hideMenuButton();
+            if (nativeIsSavePickerPending(request)) {
+                savePicker.show();
+            } else {
+                finishSavePicker(request, -1, false);
+            }
+        });
+    }
+
+    private void dismissSavePicker(long request) {
+        runOnUiThread(() -> {
+            if (!ownsSavePicker(request)) return;
+            clearSavePicker();
+            restoreAfterSavePicker();
+        });
+    }
+
+    private boolean ownsSavePicker(long request) {
+        return savePicker != null && savePicker.request == request;
+    }
+
+    private void cancelSavePicker() {
+        if (savePicker != null) finishSavePicker(savePicker.request, -1, false);
+    }
+
+    private void finishSavePicker(long request, int slot, boolean overwriteConfirmed) {
+        if (!ownsSavePicker(request)) return;
+        clearSavePicker();
+        replyToSavePicker(request, slot, overwriteConfirmed);
+        restoreAfterSavePicker();
+    }
+
+    private void replyToSavePicker(long request, int slot, boolean overwriteConfirmed) {
+        if (nativeIsSavePickerPending(request)) nativeSavePickerResult(request, slot, overwriteConfirmed);
+    }
+
+    private void clearSavePicker() {
+        if (savePicker == null) return;
+        SavePicker picker = savePicker;
+        savePicker = null;
+        picker.dismiss();
+    }
+
+    private void restoreAfterSavePicker() {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        applyImmersiveMode();
+        scheduleOverlayControls();
+    }
 
     // ---- on-screen touch controls (setting: LauncherActivity.P_TOUCH) ----
     private TouchControls touchControls;
@@ -149,7 +238,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private void updateTouchControls() {
-        if (!resumed || isFinishing() || isDestroyed()) return;
+        if (savePicker != null || !resumed || isFinishing() || isDestroyed()) return;
         String mode = touchMode();
         boolean want = mode.equals("on") || (mode.equals("auto") && !TouchControls.gamepadConnected());
         if (touchControls == null) {
@@ -176,6 +265,27 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        diagnosticRunId = UUID.randomUUID().toString();
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (manager != null) {
+                    manager.setProcessStateSummary(diagnosticRunId.getBytes(StandardCharsets.US_ASCII));
+                } else {
+                    Log.w("GravityPort", "ActivityManager unavailable; game exit cannot be matched");
+                }
+            } catch (RuntimeException e) {
+                Log.w("GravityPort", "Could not register game diagnostic run", e);
+            }
+        }
+        Intent launch = getIntent();
+        if (launch != null) {
+            if (savedInstanceState == null) {
+                int slot = launch.getIntExtra(EXTRA_STARTUP_SAVE_SLOT, -1);
+                if (slot >= 0 && slot < 20) startupSaveSlot = slot;
+            }
+            launch.removeExtra(EXTRA_STARTUP_SAVE_SLOT);
+        }
         if (!BuildConfig.GR_BOOTSTRAP) extractShaders();
         // Set the default before NativeActivity starts the native game thread.
         Locale locale = getResources().getConfiguration().getLocales().get(0);
@@ -194,6 +304,15 @@ public class MainActivity extends NativeActivity {
         registerDisplayRotationListener();
         pushDisplayRotation();
         scheduleOverlayControls();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.hasExtra(EXTRA_STARTUP_SAVE_SLOT)) {
+            intent.removeExtra(EXTRA_STARTUP_SAVE_SLOT);
+            showToast(SELECTED_SAVE_REQUIRES_QUIT);
+        }
     }
 
     /** Copies assets/shaders/* to <files>/shaders when the APK changed (stamp = package lastUpdateTime), so shader updates ship in the APK only. */
@@ -300,6 +419,7 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onPause() {
         resumed = false;
+        cancelSavePicker();
         hidePerformanceOverlay();
         if (performance != null) performance.cancelShare();
         if (touchControls != null) touchControls.hide();
@@ -310,6 +430,8 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        resumed = false;
+        cancelSavePicker();
         if (touchControls != null) touchControls.hide();
         hidePerformanceOverlay();
         if (performance != null) performance.close();
@@ -433,7 +555,8 @@ public class MainActivity extends NativeActivity {
     }
 
     private void showOverlayControls() {
-        if (!resumed || isFinishing() || isDestroyed() || touchControls == null || !touchControls.isShown()) {
+        if (savePicker != null || !resumed || isFinishing() || isDestroyed()
+                || touchControls == null || !touchControls.isShown()) {
             return;
         }
         View decorView = getWindow().getDecorView();
@@ -755,7 +878,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private void showGameMenuUi() {
-        if (isFinishing() || isDestroyed() || (menuDialog != null && menuDialog.isShowing())) {
+        if (savePicker != null || isFinishing() || isDestroyed() || (menuDialog != null && menuDialog.isShowing())) {
             return;
         }
         var prefs = getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE);
@@ -770,13 +893,13 @@ public class MainActivity extends NativeActivity {
                 getString(R.string.menu_settings),
                 getString(R.string.menu_quit)
         };
-        menuDialog = new AlertDialog.Builder(this)
+        trackMenuDialog(new AlertDialog.Builder(this)
                 .setTitle(R.string.app_name)
                 .setItems(items, (d, which) -> {
+                    if (savePicker != null) return;
                     switch (which) {
                         case 1:
-                            menuDialog = PerformanceOverlay.choose(this, prefs, modeSelected -> updatePerformanceOverlay());
-                            menuDialog.setOnDismissListener(dialog -> applyImmersiveMode());
+                            trackMenuDialog(PerformanceOverlay.choose(this, prefs, modeSelected -> updatePerformanceOverlay()));
                             break;
                         case 2: recenterGyro(); break;
                         case 3: shareLogFile(); break;
@@ -787,9 +910,15 @@ public class MainActivity extends NativeActivity {
                         default: break;
                     }
                 })
-                .setOnDismissListener(d -> applyImmersiveMode())
-                .create();
-        menuDialog.show();
+                .show());
+    }
+
+    private void trackMenuDialog(AlertDialog dialog) {
+        menuDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (menuDialog == dialog) menuDialog = null;
+            if (savePicker == null) applyImmersiveMode();
+        });
     }
 
     private void cycleTouchMode() {
@@ -801,27 +930,26 @@ public class MainActivity extends NativeActivity {
     }
 
     private void confirmQuit() {
-        new AlertDialog.Builder(this)
+        trackMenuDialog(new AlertDialog.Builder(this)
                 .setTitle(R.string.menu_quit)
                 .setMessage(R.string.menu_quit_confirm)
                 .setPositiveButton(R.string.menu_quit, (d, w) -> quitGame(false))
                 .setNegativeButton(R.string.menu_cancel, null)
-                .setOnDismissListener(d -> applyImmersiveMode())
-                .show();
+                .show());
     }
 
     private void openSettings() {
-        new AlertDialog.Builder(this)
+        trackMenuDialog(new AlertDialog.Builder(this)
                 .setTitle(R.string.menu_settings)
                 .setMessage(R.string.menu_settings_confirm)
                 .setPositiveButton(R.string.menu_settings, (d, w) -> quitGame(true))
                 .setNegativeButton(R.string.menu_cancel, null)
-                .setOnDismissListener(d -> applyImmersiveMode())
-                .show();
+                .show());
     }
 
     /** Ends the game process (the guest threads cannot be unwound). Optionally returns to the settings screen. */
     private void quitGame(boolean toSettings) {
+        if (savePicker != null) return;
         try {
             nativeFlushLog();
         } catch (UnsatisfiedLinkError ignored) {
@@ -832,9 +960,31 @@ public class MainActivity extends NativeActivity {
             i.putExtra(LauncherActivity.EXTRA_SHOW_SETTINGS, true);
             startActivity(i);
         } else {
-            finishAndRemoveTask();
+            finishGameTask();
         }
         new Handler(Looper.getMainLooper()).postDelayed(() -> Process.killProcess(Process.myPid()), 350);
+    }
+
+    private void finishGameTask() {
+        // The launcher now stays underneath the game, so the game may not be the task root.
+        if (!isTaskRoot()) {
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (manager != null) {
+                    int taskId = getTaskId();
+                    for (ActivityManager.AppTask task : manager.getAppTasks()) {
+                        ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+                        if (info != null && info.taskId == taskId) {
+                            task.finishAndRemoveTask();
+                            return;
+                        }
+                    }
+                }
+            } catch (RuntimeException e) {
+                Log.w("GravityPort", "Could not remove the game task", e);
+            }
+        }
+        finishAndRemoveTask();
     }
 
     private int dpToPx(int dp) {

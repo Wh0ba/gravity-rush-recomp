@@ -15,8 +15,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -42,6 +50,7 @@ final class SaveTransfer {
     private static final Pattern SIDECAR = Pattern.compile("slotparam_\\d+\\.bin");
     private static final int SLOT_COUNT = 20; // game load list; data0020.bin is auxiliary
     private static final int SLOT_SIZE = 0x34c;
+    private static final DateTimeFormatter SLOT_DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT);
     private static final int SLOT_TABLE_PREFIX = 0x400 * (SLOT_COUNT + 1);
     private static final int SAVE_HEADER_SIZE = 16;
     private static final long SLOT_MARKER = 0x4752534c4f543200L; // "GRSLOT2\0"
@@ -76,14 +85,7 @@ final class SaveTransfer {
             this.payload = payload;
             this.metadata = metadata;
             recovered = metadata == null;
-            if (recovered) {
-                label = "Recovered slot " + id + " (no slot info)";
-            } else {
-                String title = slotText(metadata, 4, 64);
-                String subtitle = slotText(metadata, 0x44, 128);
-                label = (title.isEmpty() ? "Slot " + id : title + " (slot " + id + ")")
-                        + (subtitle.isEmpty() ? "" : "\n" + subtitle);
-            }
+            label = recovered ? "Recovered slot " + id + " (no slot info)" : slotLabel(id, metadata);
         }
     }
 
@@ -270,7 +272,83 @@ final class SaveTransfer {
         }
     }
 
-    private static String slotText(byte[] metadata, int start, int size) {
+    record InstalledSlot(int id, String label, long dateKey) {}
+
+    static List<InstalledSlot> listInstalledSlots(File filesDir) throws IOException {
+        File save = new File(filesDir, "save");
+        Path sys = save.toPath().resolve("sce_sys");
+        if (!openInstalledDirectory(save.toPath()) || !openInstalledDirectory(sys)) return Collections.emptyList();
+
+        ByteBuffer table = null;
+        Path tablePath = sys.resolve("sdslot.dat");
+        if (!Files.notExists(tablePath, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(tablePath)) throw new IOException("Cannot read " + tablePath);
+            try (InputStream in = Files.newInputStream(tablePath)) {
+                table = readSlotTable(in);
+            }
+        }
+
+        Map<String, Entry> entries = new HashMap<>();
+        for (int id = 0; id < SLOT_COUNT; id++) {
+            String name = "slot" + id + ".bin";
+            Path path = sys.resolve(name);
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) continue;
+            String key = "sce_sys/" + name;
+            entries.put(key, new Entry() {
+                public String path() { return key; }
+
+                public InputStream open() throws IOException {
+                    if (!Files.isRegularFile(path)) throw new IOException("Cannot read " + path);
+                    return Files.newInputStream(path);
+                }
+            });
+        }
+
+        List<InstalledSlot> slots = new ArrayList<>();
+        for (int id = 0; id < SLOT_COUNT; id++) {
+            try {
+                byte[] metadata = slotMetadata(entries, table, id);
+                if (metadata == null) continue;
+                validatePayload(new File(save, payloadName(id)));
+                String label = slotLabel(id, metadata);
+                LocalDateTime date = slotDate(metadata);
+                slots.add(date == null ? new InstalledSlot(id, label, Long.MIN_VALUE)
+                        : new InstalledSlot(id, label + "\n" + SLOT_DATE.format(date), date.toEpochSecond(ZoneOffset.UTC)));
+            } catch (IOException invalid) {
+                // A bad checkpoint does not hide the remaining saves.
+            }
+        }
+        slots.sort(Comparator.comparingLong(InstalledSlot::dateKey).reversed().thenComparingInt(InstalledSlot::id));
+        return slots;
+    }
+
+    private static boolean openInstalledDirectory(Path path) throws IOException {
+        try (var ignored = Files.newDirectoryStream(path)) {
+            return true;
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+    }
+
+    private static LocalDateTime slotDate(byte[] metadata) {
+        ByteBuffer date = ByteBuffer.wrap(metadata, 0x30c, 12).order(ByteOrder.LITTLE_ENDIAN);
+        int year = Short.toUnsignedInt(date.getShort());
+        if (year == 0 || year > 9999) return null;
+        try {
+            return LocalDateTime.of(year, date.getShort(), date.getShort(), date.getShort(), date.getShort(), date.getShort());
+        } catch (DateTimeException invalid) {
+            return null;
+        }
+    }
+
+    static String slotLabel(int id, byte[] metadata) {
+        String title = slotText(metadata, 4, 64);
+        String subtitle = slotText(metadata, 0x44, 128);
+        return (title.isEmpty() ? "Slot " + id : title + " (slot " + id + ")")
+                + (subtitle.isEmpty() ? "" : "\n" + subtitle);
+    }
+
+    static String slotText(byte[] metadata, int start, int size) {
         int end = start;
         while (end < start + size && metadata[end] != 0) end++;
         return new String(metadata, start, end - start, StandardCharsets.UTF_8).replaceAll("\\p{Cntrl}", " ").trim();

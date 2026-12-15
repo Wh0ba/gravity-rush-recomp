@@ -9,4 +9,7 @@
     <cache-path
         name="updates"
         path="bootstrap-update/" />
+    <cache-path
+        name="diagnostics"
+        path="diagnostics/" />
 </paths>

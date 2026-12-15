@@ -65,6 +65,20 @@ typedef struct PlatInput {
 #define PLAT_INPUT_HAS_SLIDE 1
 void plat_get_input(PlatInput *out);
 
+/* ---- savedata list dialog (host only) ---- */
+enum { PLAT_SAVE_AUTO = -3, PLAT_SAVE_PENDING = -2, PLAT_SAVE_CANCEL = -1 };
+typedef struct PlatSaveSlot {
+    int32_t id;
+    int32_t occupied;
+    uint8_t label[192];   /* fixed-width UTF-8 title[64] and subtitle[128] */
+} PlatSaveSlot;
+/* begin copies rows before returning AUTO, PENDING or CANCEL. poll returns PENDING
+ * until it consumes an answer: a nonnegative slot ID or CANCEL. close invalidates the request. */
+int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
+                        uint32_t count, int32_t focus_id);
+int plat_savedata_poll(uint64_t request, int *overwrite_confirmed);
+void plat_savedata_close(uint64_t request);
+
 /* ---- audio ---- */
 /* Open one output stream (stereo s16). cb is called on the audio thread to fill `frames` frames. */
 typedef void (*PlatAudioCb)(void *user, int16_t *out, int frames);

@@ -77,7 +77,8 @@ void android_main(struct android_app *app) {
 
     gr_platform_init(app, /*sensor looper id*/ 4);
     gr_crash_install();   /* covers startup; the runtime installs its own guest-aware handler in rt_boot */
-    RtBootConfig bc = { plat_app_root(), gr_platform_eboot_path(), plat_meta_dir(), plat_data_root(), {} };
+    RtBootConfig bc = { plat_app_root(), gr_platform_eboot_path(), plat_meta_dir(), plat_data_root(),
+                        {}, gr_platform_startup_save_slot() };
 #ifdef GR_ANDROID_BOOTSTRAP
     int fps;
     const char *guest_path = gr_platform_prepared_guest_path(&fps);
@@ -90,7 +91,7 @@ void android_main(struct android_app *app) {
             finish_game(1, "Could not load the prepared game. Press Play again to rebuild it.");
         }
         gr_log(GR_LOG_ERROR, "Could not remove rejected guest library: %s", strerror(errno));
-        finish_game(1, "Could not remove the incompatible game build. Use Share log in the launcher.");
+        finish_game(1, "Could not remove the incompatible game build. Use Share game diagnostics in the launcher.");
     }
 #else
     const int fps = GR_GAME_BUILD_FPS;
@@ -121,5 +122,5 @@ void android_main(struct android_app *app) {
 
     int r = rt_boot(&bc);
     gr_log(GR_LOG_INFO, "runtime exited with %d", r);
-    finish_game(r, r == 0 ? nullptr : "Gravity Rush runtime exited with an error - use Share log");
+    finish_game(r, r == 0 ? nullptr : "Game exited with an error. Use Share game diagnostics in the launcher.");
 }
