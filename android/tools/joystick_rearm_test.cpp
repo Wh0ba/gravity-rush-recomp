@@ -9,7 +9,8 @@ int main() {
     rearm.filter(1, sample);
     assert(sample == held);
 
-    rearm.reset();
+    rearm.include(1);
+    rearm.include(2);
     sample = held;
     rearm.filter(1, sample);
     assert(sample == GrJoystickRearm::Axes{});
@@ -36,8 +37,20 @@ int main() {
     rearm.filter(1, sample);
     assert(sample == held);
 
-    rearm.reset();
+    rearm.clear();
+    rearm.include(3); // Observed in the picker before Android updated its device list.
+    rearm.include(1); // Present in Android's snapshot at close.
+    sample = held;
+    rearm.filter(4, sample);
+    assert(sample == held); // Connected after the picker closed.
+    rearm.filter(3, sample);
+    assert(sample == GrJoystickRearm::Axes{});
     sample = held;
     rearm.filter(1, sample);
     assert(sample == GrJoystickRearm::Axes{});
+
+    rearm.clear();
+    sample = held;
+    rearm.filter(1, sample);
+    assert(sample == held); // Disconnected before handoff; nothing remains latched.
 }

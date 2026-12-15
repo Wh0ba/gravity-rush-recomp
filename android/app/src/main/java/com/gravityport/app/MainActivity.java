@@ -58,7 +58,6 @@ import java.util.function.Consumer;
  *  bound to this class. Runs in the ":game" process. */
 public class MainActivity extends NativeActivity {
 
-    private static final String LOG_FILE_NAME = "gravityport.log";
     private String diagnosticRunId;
 
     private String diagnosticRunId() {
@@ -133,6 +132,7 @@ public class MainActivity extends NativeActivity {
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
     private native boolean nativeIsSavePickerPending(long request);
+    native void nativeObserveSavePickerController(long request, int deviceId);
     private native void nativeSavePickerResult(long request, int slot, boolean overwriteConfirmed);
 
     // Native requests may have closed before the posted UI work runs.
@@ -610,13 +610,9 @@ public class MainActivity extends NativeActivity {
     }
 
     private void shareLogFile() {
-        try {
-            nativeFlushLog();
-        } catch (UnsatisfiedLinkError ignored) {
-        }
-
         File logFile = null;
         try {
+            nativeFlushLog();
             String nativePath = nativeGetLogPath();
             if (nativePath != null && !nativePath.isEmpty()) {
                 logFile = new File(nativePath);
@@ -624,14 +620,7 @@ public class MainActivity extends NativeActivity {
         } catch (UnsatisfiedLinkError ignored) {
         }
 
-        if (logFile == null) {
-            File extDir = getExternalFilesDir(null);
-            if (extDir != null) {
-                logFile = new File(extDir, LOG_FILE_NAME);
-            }
-        }
-
-        if (logFile == null || !logFile.exists() || logFile.length() == 0) {
+        if (logFile == null || !logFile.isFile() || logFile.length() == 0) {
             Toast.makeText(this, "Log file not available yet", Toast.LENGTH_SHORT).show();
             return;
         }

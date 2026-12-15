@@ -2,6 +2,7 @@
 #include "gr_log.h"
 #include "gr_pacing_window.h"
 #include "gr_joystick_rearm.h"
+#include "gr_picker_input_gate.h"
 
 #ifdef GR_HAVE_ADRENOTOOLS
 #include <adrenotools/driver.h>
@@ -193,8 +194,7 @@ pthread_mutex_t g_input_lock = PTHREAD_MUTEX_INITIALIZER;
 GrSensorSnapshot g_snap{};
 
 // Guarded by g_input_lock. Events queued before the picker closed are still stale.
-bool g_save_picker_blocks_input = false;
-int64_t g_input_unblocked_ns = 0;
+GrPickerInputGate g_picker_input;
 int64_t g_touch_down_ns = 0;
 
 struct android_app *g_app = nullptr;
@@ -245,6 +245,7 @@ uint64_t g_last_rot_query_us = 0;
 
 /* Sensor state protected by g_input_lock */
 float g_raw_accel[3] = {0.0f, 0.0f, kGravityMs2};
+float g_fusion_accel[3] = {0.0f, 0.0f, kGravityMs2};
 float g_raw_gyro[3] = {0.0f, 0.0f, 0.0f};
 float g_raw_quat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 bool  g_has_raw_quat = false;
@@ -319,9 +320,9 @@ float    g_swipe_dir[2] = {0.0f, -1.0f};
 constexpr uint64_t kSwipeDelayUs = 70000;      /* wait for a possible second trigger before treating R2 as dodge */
 constexpr uint64_t kSwipeDurUs = 160000;
 
-int64_t now_ns() {
+int64_t now_ns(clockid_t clock = CLOCK_MONOTONIC) {
     struct timespec ts{};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    clock_gettime(clock, &ts);
     return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
 }
 
@@ -755,12 +756,9 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
     snprintf(log_path, sizeof(log_path), "%s/gravityport.log", g_ext_files_dir);
     char prev[1100];
     snprintf(prev, sizeof(prev), "%s/gravityport.prev.log", g_ext_files_dir);
-    if (rename(log_path, prev) != 0 && errno != ENOENT) {
-        __android_log_print(ANDROID_LOG_ERROR, "GravityPort",
-                            "Could not rotate game log; preserving current log: %s", strerror(errno));
-    } else {
-        gr_log_init(log_path);
-    }
+    char fallback[1100];
+    snprintf(fallback, sizeof(fallback), "%s/gravityport.prev-fallback.log", g_ext_files_dir);
+    gr_log_init(log_path, prev, fallback);
     if (gr_log_get_fd() >= 0) dup2(gr_log_get_fd(), 2);   /* runtime crash dumps go to stderr */
     log_diagnostic_run();
 
@@ -1010,7 +1008,7 @@ void gr_platform_process_sensor_events(void) {
 
                 /* Per-event fallback integration (zero dropped gyro samples when TYPE_GAME_ROTATION_VECTOR is absent) */
                 float sa[3], sg[3];
-                inp_android_to_screen(g_raw_accel, g_raw_gyro, rot, sa, sg);
+                inp_android_to_screen(g_fusion_accel, g_raw_gyro, rot, sa, sg);
                 if (g_fb_need_reset) {
                     g_fb_q = gravity_align_quat(sa);
                     g_fb_need_reset = false;
@@ -1045,16 +1043,20 @@ void gr_platform_process_sensor_events(void) {
                     f_ts_g = ev_ts_us;
                 }
             } else if (e.type == ASENSOR_TYPE_ACCELEROMETER) {
-                g_raw_accel[0] = e.acceleration.x;
-                g_raw_accel[1] = e.acceleration.y;
-                g_raw_accel[2] = e.acceleration.z;
+                g_fusion_accel[0] = e.acceleration.x;
+                g_fusion_accel[1] = e.acceleration.y;
+                g_fusion_accel[2] = e.acceleration.z;
+                // Keep correcting tilt, but do not expose picker samples as
+                // gameplay acceleration or use them to arm a flick.
+                if (!g_picker_input.accepts_sensor(e.timestamp)) continue;
+                memcpy(g_raw_accel, g_fusion_accel, sizeof(g_raw_accel));
                 memcpy(g_snap.raw_accel_ms2, g_raw_accel, sizeof(g_raw_accel));
                 g_snap.accel_sample_count++;
                 g_snap.input.has_motion = 1;
 
                 /* Upward flick peak-hold for Gravity Slide jump (FUN_814377c0: acc_vita.z > +0.1 g) */
                 float vita_z_g = -e.acceleration.z / kGravityMs2;
-                if (!g_save_picker_blocks_input && vita_z_g > kFlickArmVitaZG) {
+                if (vita_z_g > kFlickArmVitaZG) {
                     if (mono_us >= g_flick_hold_until_us || e.acceleration.z < g_flick_peak_az_ms2) {
                         g_flick_peak_az_ms2 = e.acceleration.z;
                     }
@@ -1114,7 +1116,7 @@ int32_t gr_platform_handle_input_event(const AInputEvent *event) {
         int32_t repeat = AKeyEvent_getRepeatCount(event);
         bool trigger_recenter = false;
         pthread_mutex_lock(&g_input_lock);
-        if (g_save_picker_blocks_input || AKeyEvent_getEventTime(event) < g_input_unblocked_ns) {
+        if (!g_picker_input.accepts_input(AKeyEvent_getEventTime(event))) {
             pthread_mutex_unlock(&g_input_lock);
             return 1;
         }
@@ -1154,7 +1156,7 @@ int32_t gr_platform_handle_input_event(const AInputEvent *event) {
     if (type == AINPUT_EVENT_TYPE_MOTION) {
         if (source & AINPUT_SOURCE_CLASS_JOYSTICK) {
             pthread_mutex_lock(&g_input_lock);
-            if (g_save_picker_blocks_input || AMotionEvent_getEventTime(event) < g_input_unblocked_ns) {
+            if (!g_picker_input.accepts_input(AMotionEvent_getEventTime(event))) {
                 pthread_mutex_unlock(&g_input_lock);
                 return 1;
             }
@@ -1213,7 +1215,7 @@ int32_t gr_platform_handle_input_event(const AInputEvent *event) {
             uint64_t ts = now_us();
             pthread_mutex_lock(&g_input_lock);
             int64_t down_ns = AMotionEvent_getDownTime(event);
-            if (g_save_picker_blocks_input || down_ns < g_input_unblocked_ns ||
+            if (!g_picker_input.accepts_input(down_ns) ||
                 (action_masked != AMOTION_EVENT_ACTION_DOWN &&
                  (g_touch_down_ns == 0 || g_touch_down_ns != down_ns))) {
                 pthread_mutex_unlock(&g_input_lock);
@@ -1308,12 +1310,15 @@ bool save_picker_pending_locked(uint64_t request) {
 }
 
 // Transitions take the picker lock before the input lock. Input handlers only take the latter.
-void set_save_picker_input_gate_locked(bool blocked) {
+void set_save_picker_input_gate_locked(bool blocked, const jint *devices = nullptr, jsize count = 0) {
     pthread_mutex_lock(&g_input_lock);
-    g_save_picker_blocks_input = blocked;
-    if (!blocked) {
-        g_input_unblocked_ns = now_ns();
-        g_joystick_rearm.reset();
+    if (blocked) {
+        g_picker_input.block();
+        g_joystick_rearm.clear();
+    } else {
+        const int64_t input_ns = now_ns();
+        g_picker_input.unblock(input_ns, now_ns(CLOCK_BOOTTIME));
+        for (jsize i = 0; i < count; ++i) g_joystick_rearm.include(devices[i]);
     }
     g_key_buttons = g_axis_buttons = g_vk_buttons = 0;
     g_key_l2 = g_key_r2 = g_axis_l2 = g_axis_r2 = g_vk_l2 = g_vk_r2 = false;
@@ -1342,6 +1347,23 @@ void clear_save_picker_exception(JNIEnv *env, const char *operation) {
     if (!env->ExceptionCheck()) return;
     env->ExceptionClear();
     gr_log(GR_LOG_WARN, "Savedata picker JNI failed while %s", operation);
+}
+
+void unblock_save_picker_input(JNIEnv *env) {
+    if (!env) {
+        set_save_picker_input_gate_locked(false);
+        return;
+    }
+    jclass cls = env->FindClass("android/view/InputDevice");
+    jmethodID get_ids = cls ? env->GetStaticMethodID(cls, "getDeviceIds", "()[I") : nullptr;
+    auto ids = get_ids ? static_cast<jintArray>(env->CallStaticObjectMethod(cls, get_ids)) : nullptr;
+    jsize count = ids ? env->GetArrayLength(ids) : 0;
+    jint *devices = count ? env->GetIntArrayElements(ids, nullptr) : nullptr;
+    set_save_picker_input_gate_locked(false, devices, devices ? count : 0);
+    if (devices) env->ReleaseIntArrayElements(ids, devices, JNI_ABORT);
+    if (ids) env->DeleteLocalRef(ids);
+    if (cls) env->DeleteLocalRef(cls);
+    clear_save_picker_exception(env, "sampling connected input devices");
 }
 
 bool post_save_picker(JNIEnv *env, jobject activity, uint64_t request, int32_t mode,
@@ -1395,6 +1417,8 @@ bool save_picker_callback_matches(JNIEnv *env, jobject activity, uint64_t reques
 
 } // namespace
 
+int plat_savedata_has_picker(void) { return 1; }
+
 int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
                         uint32_t count, int32_t focus_id) {
     ScopedJniEnv jni(g_vm);
@@ -1432,17 +1456,17 @@ int plat_savedata_poll(uint64_t request, int *overwrite_confirmed) {
 }
 
 void plat_savedata_close(uint64_t request) {
+    ScopedJniEnv jni(g_vm);
+    JNIEnv *env = jni.env;
     jobject activity;
     {
         std::lock_guard<std::mutex> lock(g_save_picker_lock);
         if (g_save_picker.id != request || g_save_picker.phase == SavePickerPhase::Closed) return;
         activity = g_save_picker.activity;
         g_save_picker = {};
-        set_save_picker_input_gate_locked(false);
+        unblock_save_picker_input(env);
     }
 
-    ScopedJniEnv jni(g_vm);
-    JNIEnv *env = jni.env;
     if (!env) return;
     jclass cls = env->GetObjectClass(activity);
     if (cls) {
@@ -1459,6 +1483,18 @@ Java_com_gravityport_app_MainActivity_nativeIsSavePickerPending(JNIEnv *env, job
     if (!save_picker_callback_matches(env, activity, id)) return JNI_FALSE;
     std::lock_guard<std::mutex> lock(g_save_picker_lock);
     return save_picker_pending_locked(id) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_gravityport_app_MainActivity_nativeObserveSavePickerController(JNIEnv *env, jobject activity,
+                                                                       jlong request, jint device) {
+    uint64_t id = static_cast<uint64_t>(request);
+    if (!save_picker_callback_matches(env, activity, id)) return;
+    std::lock_guard<std::mutex> lock(g_save_picker_lock);
+    if (!save_picker_pending_locked(id)) return;
+    pthread_mutex_lock(&g_input_lock);
+    g_joystick_rearm.include(device);
+    pthread_mutex_unlock(&g_input_lock);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1831,9 +1867,9 @@ void plat_get_input(PlatInput *out) {
 
     uint64_t mono_us = now_us();
     pthread_mutex_lock(&g_input_lock);
-    if (!g_save_picker_blocks_input) synth_update_locked(mono_us);
+    if (!g_picker_input.blocked()) synth_update_locked(mono_us);
     *out = g_snap.input;
-    if (!g_save_picker_blocks_input) {
+    if (!g_picker_input.blocked()) {
         if (g_vstick_on[0]) { out->lx = norm_axis_to_u8(g_vstick[0], g_stick_mult); out->ly = norm_axis_to_u8(g_vstick[1], g_stick_mult); }
         if (g_vstick_on[1]) { out->rx = norm_axis_to_u8(g_vstick[2]); out->ry = norm_axis_to_u8(g_vstick[3]); }
         synth_touches_locked(out, mono_us);
@@ -2047,7 +2083,7 @@ Java_com_gravityport_app_MainActivity_nativeTouchButton(JNIEnv *env, jobject thi
                                         0, 0, PLAT_BTN_START, PLAT_BTN_SELECT, PLAT_BTN_R3, PLAT_BTN_L3 };
     if (id < 0 || id >= 12) return;
     pthread_mutex_lock(&g_input_lock);
-    if (g_save_picker_blocks_input) {
+    if (g_picker_input.blocked()) {
         pthread_mutex_unlock(&g_input_lock);
         return;
     }
@@ -2067,7 +2103,7 @@ Java_com_gravityport_app_MainActivity_nativeTouchStick(JNIEnv *env, jobject thiz
     (void)env; (void)thiz;
     if (which < 0 || which > 1) return;
     pthread_mutex_lock(&g_input_lock);
-    if (g_save_picker_blocks_input) {
+    if (g_picker_input.blocked()) {
         pthread_mutex_unlock(&g_input_lock);
         return;
     }

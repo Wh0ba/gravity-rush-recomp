@@ -21,6 +21,26 @@ private APK test forced 1× resolution, so its 1080p screenshot is not a
 matched quality comparison. This check does not measure an FPS gain or compare
 the same scene with the option on and off at 2×.
 
+## Android save picker and previous-run diagnostics checks
+
+On 2026-12-15, an unpublished bootstrap based on `44d3df4` updated the
+existing installation in place on a Retroid Pocket 6 running Android 13.
+The launcher found the existing save, and **Play selected save → Continue**
+loaded slot 0 into gameplay. The launcher showed slots 0 and 1 after a
+different checkpoint was added from backup; the original save files were
+unchanged. Slot 1 was not loaded in-game.
+
+The in-game load list opened and canceled, but its rows were nearly black on
+black. The launcher matched a log to the Android exit record after a
+deliberate quit and handed a ZIP to the share sheet. No archive was sent,
+and no crash or ANR was induced.
+
+The follow-up passed focused save-dialog, diagnostics archive, controller
+rearm, input cutoff, staggered hat/stick, and log rotation failure checks.
+Android Java, resources, and the affected ARM64 sources compiled. The updated
+picker contrast, manual overwrite, physical controller handling, and trace
+sharing have not been verified on-device.
+
 ## macOS bootstrap 0.1.0
 
 One local Apple Silicon run on 2026-12-07 used the unpublished, ad-hoc-signed

@@ -72,8 +72,11 @@ typedef struct PlatSaveSlot {
     int32_t occupied;
     uint8_t label[192];   /* fixed-width UTF-8 title[64] and subtitle[128] */
 } PlatSaveSlot;
+/* Hosts without a picker use legacy auto-selection without building rows. */
+int plat_savedata_has_picker(void);
 /* begin copies rows before returning AUTO, PENDING or CANCEL. poll returns PENDING
- * until it consumes an answer: a nonnegative slot ID or CANCEL. close invalidates the request. */
+ * until it consumes an answer: a nonnegative slot ID or CANCEL. The caller closes
+ * the request after consuming the answer or abandoning it. */
 int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
                         uint32_t count, int32_t focus_id);
 int plat_savedata_poll(uint64_t request, int *overwrite_confirmed);

@@ -14,9 +14,9 @@ enum {
     GR_LOG_ERROR = 3,
 };
 
-/* Initialize file logging at log_file_path (e.g. <externalFilesDir>/gravityport.log).
+/* Start the current log after rotating it to previous_path, or fallback_path if needed.
  * Safe to call gr_log() before gr_log_init(); logcat still receives messages. */
-void gr_log_init(const char *log_file_path);
+void gr_log_init(const char *log_file_path, const char *previous_path, const char *fallback_path);
 
 /* Log formatted line to both logcat (tag "GravityPort") and log file with flush. */
 void gr_log(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

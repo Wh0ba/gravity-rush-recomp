@@ -344,6 +344,8 @@ void plat_get_input(PlatInput *out) {
     SDL_UnlockMutex(g_in_lock);
 }
 
+int plat_savedata_has_picker(void) { return 0; }
+
 int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
                         uint32_t count, int32_t focus_id) {
     (void)request; (void)mode; (void)slots; (void)count; (void)focus_id;

@@ -9,7 +9,7 @@
 
 enum {
     DIALOG = 0x100, LIST = 0x180, ITEMS = 0x200,
-    RESULT = 0x400, INFO = 0x420, PARAM = 0x440,
+    FINISH = 0x380, RESULT = 0x400, INFO = 0x420, PARAM = 0x440,
     SLOT_SIZE = 0x34C, SLOT_STRIDE = 0x400, TABLE_SIZE = 21 * SLOT_STRIDE + SLOT_SIZE,
 };
 static uint8_t memory[0x1000];
@@ -31,10 +31,11 @@ static struct {
     PlatSaveSlot rows[20];
 } picker;
 
+int plat_savedata_has_picker(void) { return picker.enabled; }
+
 int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slots,
                         uint32_t count, int32_t focus_id) {
-    if (!picker.enabled) return PLAT_SAVE_AUTO;
-    assert(!picker.active && request > picker.last_request);
+    assert(picker.enabled && !picker.active && request > picker.last_request);
     assert(count <= sizeof picker.rows / sizeof picker.rows[0]);
     picker.last_request = request;
     picker.count = count;
@@ -49,9 +50,9 @@ int plat_savedata_begin(uint64_t request, int32_t mode, const PlatSaveSlot *slot
 
 int plat_savedata_poll(uint64_t request, int *overwrite_confirmed) {
     assert(picker.active && request == picker.active);
-    if (picker.reply == PLAT_SAVE_PENDING) return PLAT_SAVE_PENDING;
     int reply = picker.reply;
-    picker.active = 0;
+    if (reply == PLAT_SAVE_PENDING) return PLAT_SAVE_PENDING;
+    picker.reply = PLAT_SAVE_CANCEL;
     *overwrite_confirmed = picker.confirmed;
     return reply;
 }
@@ -262,7 +263,7 @@ static void test_one_shot(void) {
     const uint32_t ids[] = { 7, 0 };
     set_dialog(2, 2, ids, 2);
     assert(CALL(sceSaveDataDialogInit, DIALOG) == 0);
-    assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetStatus, 0) == 1);
     assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 2);
     memset(memory + LIST, 0, 16);
     memset(memory + ITEMS, 0, 32);
@@ -278,6 +279,18 @@ static void test_one_shot(void) {
     set_dialog(2, 2, load_ids, 2);
     assert(CALL(sceSaveDataDialogContinue, DIALOG) == 0);
     expect_result(2, false, 7, new_slot);
+}
+
+static void test_desktop_legacy_load(void) {
+    const uint32_t ids[] = { 0, 20 };
+    uint8_t auxiliary[SLOT_SIZE];
+    memcpy(auxiliary, table + 21 * SLOT_STRIDE, sizeof auxiliary);
+    memcpy(auxiliary + 0x31C, "GRSLOT2", 8);
+    remove_path("save/data0020.bin");
+    set_dialog(2, 2, ids, 2);
+    assert(CALL(sceSaveDataDialogInit, DIALOG) == 0);
+    expect_result(2, 0, 20, auxiliary);
+    write_file("save/data0020.bin", payload, sizeof payload);
 }
 
 static void expect_unavailable(uint32_t id) {
@@ -343,9 +356,54 @@ static void open_picker(uint32_t mode, const uint32_t *ids, size_t count, uint32
     assert(CALL(sceSaveDataDialogContinue, DIALOG) == 0);
 }
 
-static void submit(int slot, bool confirmed, uint32_t status_nid) {
+static void submit(int slot, bool confirmed) {
     assert(picker_reply(picker.active, slot, confirmed));
-    assert(dispatch(status_nid, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetStatus, 0) == 1);
+    assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 2);
+    assert(picker.active == 0);
+}
+
+static void test_inherited_display(void) {
+    uint8_t normalized[SLOT_SIZE];
+    memcpy(normalized, old_slot, sizeof normalized);
+    normalized[0] = 0;
+
+    set_dialog(1, 2, NULL, 0);
+    assert(CALL(sceSaveDataDialogInit, DIALOG) == 0);
+    rt_savedata_set_startup_slot(0);
+    uint64_t previous = picker.last_request;
+    open_picker(0, load_ids, 2, 6, 0);
+    assert(picker.last_request == previous);
+    expect_result(2, 0, 0, normalized);
+
+    open_picker(0, load_ids, 2, 6, 0);
+    assert(picker.mode == 2 && picker.active);
+    submit(7, false);
+    expect_result(2, 0, 7, new_slot);
+
+    previous = picker.last_request;
+    set_dialog(2, 0, load_ids, 2);
+    assert(CALL(sceSaveDataDialogInit, DIALOG) == 0);
+    assert(picker.last_request == previous);
+    expect_result(2, 0, 0, normalized);
+}
+
+static void test_finish_without_result(void) {
+    const int answers[] = { 7, PLAT_SAVE_CANCEL };
+    for (size_t i = 0; i < sizeof answers / sizeof answers[0]; i++) {
+        open_picker(2, load_ids, 2, 0, 0);
+        uint64_t request = picker.active;
+        assert(CALL(sceSaveDataDialogFinish, FINISH) == 0x80020410);
+        assert(picker_reply(request, answers[i], false));
+        assert(CALL(sceSaveDataDialogFinish, FINISH) == 0);
+        assert(picker.active == 0);
+        assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+        assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 0);
+        bool canceled = answers[i] == PLAT_SAVE_CANCEL;
+        expect_result(2, canceled, canceled ? 0 : 7, canceled ? NULL : new_slot);
+        assert(CALL(sceSaveDataDialogTerm, 0) == 0);
+        assert(CALL(sceSaveDataDialogGetStatus, 0) == 0);
+    }
 }
 
 static void test_modal_load(void) {
@@ -379,14 +437,13 @@ static void test_modal_load(void) {
 
     memset(memory + LIST, 0, 16);
     memset(memory + ITEMS, 0, 16 * (sizeof ids / sizeof ids[0]));
-    submit(0, false, NID_sceSaveDataDialogGetSubStatus);
-    assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+    submit(0, false);
     expect_result(2, 0, 0, normalized);
 
     open_picker(2, ids, 6, 8, 0);
     assert(picker.focus == 0);
     remove_path("save/data0000.bin");
-    submit(0, false, NID_sceSaveDataDialogGetStatus);
+    submit(0, false);
     expect_result(2, 1, 0, NULL);
     write_file("save/data0000.bin", payload, sizeof payload);
     expect_result(2, 1, 0, NULL);
@@ -405,31 +462,32 @@ static void test_modal_save(void) {
         assert(picker.rows[i].id == expected[i]);
         assert(picker.rows[i].occupied == (i != 0));
     }
-    submit(5, false, NID_sceSaveDataDialogGetStatus);
+    submit(5, false);
     expect_result(2, 0, 5, NULL);
     char file[128]; path(file, "save/data0005.bin");
     assert(access(file, F_OK) != 0);
+    assert(CALL(sceSaveDataDialogFinish, FINISH) == 0);
     assert(CALL(sceSaveDataDialogAbort, 0) == 0);
     expect_result(2, 0, 5, NULL);
 
     open_picker(1, ids, 8, 8, 4);
     assert(picker.focus == 4);
-    submit(4, false, NID_sceSaveDataDialogGetStatus);
+    submit(4, false);
     expect_result(2, 1, 0, NULL);
 
     open_picker(1, ids, 8, 8, 4);
-    submit(4, true, NID_sceSaveDataDialogGetStatus);
+    submit(4, true);
     expect_result(2, 0, 4, NULL);
 
     open_picker(1, ids, 8, 6, 0);
     assert(picker.focus == 7);
-    submit(7, true, NID_sceSaveDataDialogGetStatus);
+    submit(7, true);
     expect_result(2, 0, 7, new_slot);
     set_dialog(4, 1, ids, 8);
     uint64_t previous = picker.last_request;
     assert(CALL(sceSaveDataDialogContinue, DIALOG) == 0);
     assert(picker.last_request == previous);
-    assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 2);
     memset(memory + RESULT, 0, 0x14);
     assert(CALL(sceSaveDataDialogGetResult, RESULT) == 0);
     assert(rt_r32(&guest, RESULT + 8) == 1);    /* Guest follow-up confirmation is YES. */
@@ -437,13 +495,13 @@ static void test_modal_save(void) {
     open_picker(1, ids, 8, 8, 5);
     assert(!picker.rows[0].occupied);
     write_file("save/data0005.bin", payload, sizeof payload);
-    submit(5, false, NID_sceSaveDataDialogGetSubStatus);
+    submit(5, false);
     expect_result(2, 1, 0, NULL);
     expect_file("save/data0005.bin", payload, sizeof payload);
     remove_path("save/data0005.bin");
 
     open_picker(1, ids, 8, 8, 5);
-    submit(8, true, NID_sceSaveDataDialogGetStatus);
+    submit(8, true);
     expect_result(2, 1, 0, NULL);
 }
 
@@ -455,37 +513,38 @@ static void test_subclose_pending_picker(void) {
     assert(CALL(sceSaveDataDialogSubClose, 0) == 0);
     assert(picker.active == 0);
     assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 2);
-    assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetStatus, 0) == 1);
     expect_result_with_button(2, 0, 0, 0, NULL);
 
     open_picker(2, load_ids, 2, 0, 0);
     assert(!picker_reply(stale, 0, false));
-    submit(7, false, NID_sceSaveDataDialogGetStatus);
+    submit(7, false);
     expect_result(2, 0, 7, new_slot);
 }
 
 static void test_subclose_preserves_finished_selection(void) {
     open_picker(2, load_ids, 2, 0, 0);
-    submit(7, false, NID_sceSaveDataDialogGetStatus);
+    submit(7, false);
     assert(CALL(sceSaveDataDialogSubClose, 0) == 0);
     expect_result(2, 0, 7, new_slot);
 }
 
 static void test_modal_close(void) {
     open_picker(2, load_ids, 2, 0, 0);
-    submit(PLAT_SAVE_CANCEL, false, NID_sceSaveDataDialogGetStatus);
+    submit(PLAT_SAVE_CANCEL, false);
     expect_result(2, 1, 0, NULL);
     assert(picker.active == 0);
 
     open_picker(2, load_ids, 2, 0, 0);
     uint64_t stale = picker.active;
     assert(CALL(sceSaveDataDialogAbort, 0) == 0);
-    assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetStatus, 0) == 2);
+    assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 0);
     expect_result(2, 2, 0, NULL);
     open_picker(2, load_ids, 2, 0, 0);
     assert(!picker_reply(stale, 0, false));
     assert(CALL(sceSaveDataDialogGetStatus, 0) == 1);
-    submit(7, false, NID_sceSaveDataDialogGetStatus);
+    submit(7, false);
     assert(CALL(sceSaveDataDialogAbort, 0) == 0);
     expect_result(2, 2, 0, NULL);
 
@@ -507,10 +566,13 @@ static void test_modal_close(void) {
 int main(void) {
     create_saves();
     test_one_shot();
+    test_desktop_legacy_load();
     test_unavailable();
     test_non_list_deferred_slot_info();
     test_non_list_ignores_metadata_fifos();
     picker.enabled = true;
+    test_inherited_display();
+    test_finish_without_result();
     test_modal_load();
     test_modal_save();
     test_subclose_pending_picker();

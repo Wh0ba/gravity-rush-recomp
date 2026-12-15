@@ -43,13 +43,13 @@ public final class DiagnosticArchiveTest {
         Files.write(current, original);
         var selected = DiagnosticArchive.inspectLog(current);
         check(A.equals(selected.runId()), "Current log run ID");
-        Path first = DiagnosticArchive.create(root, selected, REPORT, null, null);
+        Path first = DiagnosticArchive.create(root, selected, REPORT, null);
         assertRun(first, "gravityport.log", original);
         Files.move(current, previous);
         Files.writeString(current, "Diagnostic run: " + B + "\n");
         var rotated = DiagnosticArchive.inspectLog(previous);
         check(A.equals(rotated.runId()), "Rotated log run ID");
-        Path older = DiagnosticArchive.create(root, rotated, REPORT, null, null);
+        Path older = DiagnosticArchive.create(root, rotated, REPORT, null);
         assertRun(older, "gravityport.prev.log", original);
 
         Path directory = first.getParent();
@@ -61,7 +61,7 @@ public final class DiagnosticArchiveTest {
         Files.write(current, legacy);
         var legacySelection = DiagnosticArchive.inspectLog(current);
         check(legacySelection.runId() == null, "Accepted a non-marker or a marker after 4 KiB");
-        var entries = entries(DiagnosticArchive.create(root, legacySelection, null, null, null));
+        var entries = entries(DiagnosticArchive.create(root, legacySelection, null, null));
         check(entries.keySet().equals(Set.of("gravityport.log")), "Legacy archive entries");
         check(Arrays.equals(legacy, entries.get("gravityport.log")), "Legacy log bytes");
         check(!Files.exists(first) && Files.exists(older), "24-hour retention");
@@ -80,7 +80,7 @@ public final class DiagnosticArchiveTest {
         Files.writeString(current, "Legacy log\n");
         var growing = DiagnosticArchive.inspectLog(current);
         Files.writeString(current, "More output\n", StandardOpenOption.APPEND);
-        var grown = entries(DiagnosticArchive.create(root, growing, null, null, null)).get("gravityport.log");
+        var grown = entries(DiagnosticArchive.create(root, growing, null, null)).get("gravityport.log");
         check(Arrays.equals(bytes("Legacy log\nMore output\n"), grown), "Legacy log bytes after append");
         Files.writeString(current, "Other log!\nMore output\n");
         assertChanged(root, directory, growing);
@@ -89,7 +89,7 @@ public final class DiagnosticArchiveTest {
     private static void assertChanged(Path root, Path directory, DiagnosticArchive.LogSelection log) throws IOException {
         Set<Path> before = pathsIn(directory);
         try {
-            DiagnosticArchive.create(root, log, REPORT, "trace.pb", () -> {
+            DiagnosticArchive.create(root, log, REPORT, () -> {
                 throw new AssertionError("Read trace for a mismatched log");
             });
             throw new AssertionError("Exported a substituted log");
@@ -138,10 +138,27 @@ public final class DiagnosticArchiveTest {
         assertExitOnly(root, () -> new ByteArrayInputStream(new byte[8 * 1024 * 1024 + 1]), "exceeds 8 MiB");
 
         byte[] trace = {0, -1, 3, -67, 0, 42};
-        Path zip = DiagnosticArchive.create(root, null, REPORT, "trace.pb", () -> new ByteArrayInputStream(trace));
+        Path zip = DiagnosticArchive.create(root, null, REPORT, () -> new ByteArrayInputStream(trace));
         var entries = entries(zip);
-        check(entries.keySet().equals(Set.of("exit-reason.txt", "trace.pb")), "Binary trace archive entries");
-        check(Arrays.equals(trace, entries.get("trace.pb")), "Binary trace bytes");
+        check(entries.keySet().equals(Set.of("exit-reason.txt", "trace.bin")), "Binary trace archive entries");
+        check(Arrays.equals(trace, entries.get("trace.bin")), "Binary trace bytes");
+
+        byte[] log = bytes("Diagnostic run: " + A + "\n");
+        var selection = DiagnosticArchive.inspectLog(Files.write(root.resolve("trace-eviction.log"), log));
+        Path evicted = DiagnosticArchive.create(root, selection, REPORT, () -> new ByteArrayInputStream(trace) {
+            @Override public void close() throws IOException {
+                // Simulate eviction after the trace has been staged but before it is added to the ZIP.
+                for (Path path : pathsIn(zip.getParent())) {
+                    String name = path.getFileName().toString();
+                    if (name.startsWith("trace-") && name.endsWith(".part")) Files.delete(path);
+                }
+            }
+        });
+        var afterEviction = entries(evicted);
+        check(afterEviction.keySet().equals(Set.of("exit-reason.txt", "trace-eviction.log")), "Evicted trace archive entries");
+        check(Arrays.equals(log, afterEviction.get("trace-eviction.log")), "Log bytes after trace eviction");
+        String report = new String(afterEviction.get("exit-reason.txt"), StandardCharsets.UTF_8);
+        check(report.startsWith(REPORT + "\nDiagnostic run: " + A + "\n") && report.contains("trace omitted"), report);
         check(pathsIn(zip.getParent()).stream().allMatch(path -> path.getFileName().toString()
                 .matches("gravity-rush-diagnostics-.+\\.zip")), "Incomplete files left in cache");
     }
@@ -151,14 +168,14 @@ public final class DiagnosticArchiveTest {
         Files.writeString(directory.resolve("gravity-rush-diagnostics-1.part"), "Partial ZIP");
         Files.writeString(directory.resolve("trace-2.part"), "Raw trace");
         Path unrelated = Files.writeString(directory.resolve("download.part"), "Partial download");
-        Path completed = DiagnosticArchive.create(cache, null, REPORT, null, null);
+        Path completed = DiagnosticArchive.create(cache, null, REPORT, null);
         check(pathsIn(directory).equals(Set.of(unrelated, completed)),
                 "Pruning did not remove just the interrupted diagnostic exports");
         check(entries(completed).keySet().equals(Set.of("exit-reason.txt")), "Pruning interfered with export");
     }
 
     private static void assertExitOnly(Path root, DiagnosticArchive.TraceSource source, String status) throws IOException {
-        var entries = entries(DiagnosticArchive.create(root, null, REPORT, "trace.pb", source));
+        var entries = entries(DiagnosticArchive.create(root, null, REPORT, source));
         check(entries.keySet().equals(Set.of("exit-reason.txt")), "Exit-only archive entries");
         String report = new String(entries.get("exit-reason.txt"), StandardCharsets.UTF_8);
         check(source == null ? report.equals(REPORT) : report.startsWith(REPORT + "\n") && report.contains(status), report);

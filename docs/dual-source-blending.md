@@ -69,10 +69,12 @@ subpass.
 
 ## What this does not bring over
 
-The upstream tester round also changed widescreen, input, camera, save slots,
-diagnostics, and fiber stack cleanup. This graphics change does not import
-those changes and does not address the
+This renderer change does not bring over the upstream widescreen, camera,
+general input, or fiber stack changes, and does not address the
 [Poco hang](https://github.com/notquite28/gravity-rush-recomp/issues/9).
+The fork adapts [Android save selection](../BUILD.md#choose-an-installed-save)
+and [previous-run diagnostics](../BUILD.md#share-diagnostics-after-the-game-closes)
+separately; neither requires dual-source blending.
 See the [test instructions](../BUILD.md#test-dual-source-framebuffer-blending)
 and [Retroid results](../PROGRESS.md#dual-source-blending-checks) for what was
 checked and what still needs a matched comparison.

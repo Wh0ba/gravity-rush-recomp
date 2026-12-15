@@ -28,9 +28,11 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -1004,26 +1006,39 @@ public class LauncherActivity extends Activity {
         }, "DiagnosticDiscovery").start();
     }
 
+    private ListView setDialogChoices(AlertDialog.Builder builder, View details, String[] rows) {
+        Context context = builder.getContext();
+        ListView list = new ListView(context);
+        list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        list.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_list_item_single_choice, rows));
+        list.setScrollIndicators(View.SCROLL_INDICATOR_TOP | View.SCROLL_INDICATOR_BOTTOM);
+
+        // A single content panel leaves room for the native dialog buttons.
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(details, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        builder.setView(content);
+        return list;
+    }
+
     private void showDiagnostics(Object request, List<GameDiagnostics.Choice> choices) {
         LinearLayout details = column();
         details.setPadding(dp(24), dp(8), dp(24), 0);
         details.addView(label("Shared diagnostics may contain local paths and, if included, an Android system trace.",
                 14, 0xFFA0AEC0));
-        CheckBox trace = new CheckBox(this);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(GameDiagnostics.TITLE)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Share", null);
+        CheckBox trace = new CheckBox(builder.getContext());
         trace.setText("Include Android system trace");
         trace.setVisibility(View.GONE);
         details.addView(trace);
         String[] rows = choices.stream().map(GameDiagnostics.Choice::label).toArray(String[]::new);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(GameDiagnostics.TITLE)
-                .setSingleChoiceItems(rows, -1, (d, which) -> {
-                    trace.setChecked(false);
-                    trace.setVisibility(choices.get(which).canIncludeTrace() ? View.VISIBLE : View.GONE);
-                    ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-                })
-                .setView(details)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Share", null)
-                .create();
+        ListView list = setDialogChoices(builder, details, rows);
+        AlertDialog dialog = builder.create();
         diagnosticDialog = dialog;
         dialog.setOnDismissListener(d -> {
             if (diagnosticDialog == dialog) {
@@ -1034,8 +1049,13 @@ public class LauncherActivity extends Activity {
         dialog.show();
         Button share = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         share.setEnabled(false);
+        list.setOnItemClickListener((parent, view, which, id) -> {
+            trace.setChecked(false);
+            trace.setVisibility(choices.get(which).canIncludeTrace() ? View.VISIBLE : View.GONE);
+            share.setEnabled(true);
+        });
         share.setOnClickListener(v -> {
-            int which = dialog.getListView().getCheckedItemPosition();
+            int which = list.getCheckedItemPosition();
             if (which < 0 || diagnosticWorker != null || !diagnosticsActive(request)) return;
             diagnosticDialog = null;
             dialog.dismiss();
@@ -2261,13 +2281,11 @@ public class LauncherActivity extends Activity {
         String[] rows = slots.stream().map(SaveTransfer.InstalledSlot::label).toArray(String[]::new);
         TextView explanation = label("Press Continue in the game to load this save once.", 14, 0xFFA0AEC0);
         explanation.setPadding(dp(24), dp(8), dp(24), 0);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Choose a save")
-                .setSingleChoiceItems(rows, -1, (d, which) ->
-                        ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true))
-                .setView(explanation)
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("Choose a save")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Play selected save", null)
-                .create();
+                .setPositiveButton("Play selected save", null);
+        ListView list = setDialogChoices(builder, explanation, rows);
+        AlertDialog dialog = builder.create();
         installedSaveDialog = dialog;
         dialog.setOnDismissListener(d -> {
             if (installedSaveDialog == dialog) {
@@ -2278,8 +2296,9 @@ public class LauncherActivity extends Activity {
         dialog.show();
         Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         confirm.setEnabled(false);
+        list.setOnItemClickListener((parent, view, which, id) -> confirm.setEnabled(true));
         confirm.setOnClickListener(v -> {
-            int which = dialog.getListView().getCheckedItemPosition();
+            int which = list.getCheckedItemPosition();
             if (which < 0 || !installedSavesActive(request)) return;
             dismissInstalledSaves();
             startGame(slots.get(which).id(), fromSetup);

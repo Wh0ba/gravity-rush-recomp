@@ -6,6 +6,13 @@
   based on h5nlol's upstream renderer work. It lets supported GPUs blend some
   effects without the shader reading the old pixel. Normal play still uses
   the existing path.
+- Android: [choose an installed save](BUILD.md#choose-an-installed-save) from
+  the launcher, or use the in-game load list. The save list asks before
+  overwriting an occupied slot. The importer still installs one checkpoint.
+- Android: [share previous-run diagnostics](BUILD.md#share-diagnostics-after-the-game-closes)
+  from the launcher, with a matching Android exit reason and optional system
+  trace when available. The save picker and previous-run diagnostics are
+  adapted from [h5nlol's upstream work](https://github.com/h5nlol/GRportStaticRecomp/commit/b43fa24663d18301859780fee05fb1a50d5bd595).
 
 ## [Android bootstrap 0.4.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.1) - 2026-12-13
 

@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -102,7 +103,7 @@ static void write_formatted_line(int level, const char *msg) {
     if (to_logcat) __android_log_write(to_android_prio(level), GR_LOG_TAG, msg);
 }
 
-void gr_log_init(const char *log_file_path) {
+void gr_log_init(const char *log_file_path, const char *previous_path, const char *fallback_path) {
     if (!log_file_path || !log_file_path[0]) {
         return;
     }
@@ -116,25 +117,49 @@ void gr_log_init(const char *log_file_path) {
         g_log_fd = -1;
     }
 
-    snprintf(g_log_path, sizeof(g_log_path), "%s", log_file_path);
-
-    int fd = open(g_log_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd >= 0) {
-        g_log_fd = fd;
-        g_log_file = fdopen(fd, "w");
-        if (!g_log_file) {
-            close(fd);
-            g_log_fd = -1;
+    g_log_path[0] = '\0';
+    size_t path_len = strlen(log_file_path);
+    int open_err = 0;
+    if (path_len >= sizeof(g_log_path)) {
+        open_err = ENAMETOOLONG;
+    } else {
+        char staging[sizeof(g_log_path) + sizeof(".XXXXXX")];
+        snprintf(staging, sizeof(staging), "%s.XXXXXX", log_file_path);
+        // Open the replacement before moving the last run. Never truncate an
+        // inode that an ongoing diagnostics export may be reading.
+        int fd = mkostemp(staging, O_CLOEXEC);
+        if (fd < 0) {
+            open_err = errno;
+        } else {
+            FILE *next = fdopen(fd, "w");
+            if (!next) {
+                open_err = errno;
+                close(fd);
+            } else {
+                if (rename(log_file_path, previous_path) != 0 && errno != ENOENT) {
+                    __android_log_print(ANDROID_LOG_WARN, GR_LOG_TAG,
+                                        "Could not rotate game log: %s", strerror(errno));
+                    if (rename(log_file_path, fallback_path) != 0) open_err = errno;
+                }
+                if (!open_err && rename(staging, log_file_path) != 0) open_err = errno;
+                if (!open_err) {
+                    g_log_file = next;
+                    g_log_fd = fd;
+                    memcpy(g_log_path, log_file_path, path_len + 1);
+                } else {
+                    fclose(next);
+                }
+            }
+            if (open_err) unlink(staging);
         }
     }
-    int open_err = (g_log_file == NULL) ? errno : 0;
     pthread_mutex_unlock(&g_log_mutex);
 
-    if (g_log_file) {
-        gr_log(GR_LOG_INFO, "Log initialized: %s", g_log_path);
+    if (!open_err) {
+        gr_log(GR_LOG_INFO, "Log initialized: %s", log_file_path);
     } else {
         __android_log_print(ANDROID_LOG_ERROR, GR_LOG_TAG,
-                            "Failed to open log file %s: %s", g_log_path, strerror(open_err));
+                            "Failed to open log file %s: %s", log_file_path, strerror(open_err));
     }
 }
 
@@ -193,6 +218,7 @@ void gr_log_shutdown(void) {
         fclose(g_log_file);
         g_log_file = NULL;
         g_log_fd = -1;
+        g_log_path[0] = '\0';
     }
     pthread_mutex_unlock(&g_log_mutex);
 }

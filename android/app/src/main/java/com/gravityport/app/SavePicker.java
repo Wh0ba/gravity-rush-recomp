@@ -13,6 +13,9 @@ import android.widget.Button;
 import android.widget.ListView;
 
 final class SavePicker {
+    private static final int HAT_HELD = 1;
+    private static final int STICK_HELD = 2;
+
     interface Result {
         void accept(int slot, boolean overwriteConfirmed);
     }
@@ -29,8 +32,9 @@ final class SavePicker {
     private PickerDialog confirmDialog;
     private ListView list;
     private int overwriteRow;
-    private boolean horizontalHeld;
-    private boolean verticalHeld;
+    private int horizontalHeld;
+    private int verticalHeld;
+    private int lastController = Integer.MIN_VALUE;
 
     SavePicker(MainActivity activity, long request, boolean saving, int focusId,
             int[] ids, int[] occupied, byte[][] metadata, Result result) {
@@ -61,7 +65,7 @@ final class SavePicker {
         listDialog = dialog;
         dialog.setTitle(saving ? "Save game" : "Load game");
         list = new ListView(dialog.getContext());
-        list.setAdapter(new ArrayAdapter<>(dialog.getContext(), android.R.layout.simple_list_item_1, labels));
+        list.setAdapter(new ArrayAdapter<>(dialog.getContext(), R.layout.save_picker_row, labels));
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (activeDialog() == dialog) select(position);
         });
@@ -125,7 +129,11 @@ final class SavePicker {
         });
         Button back = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
         back.setOnClickListener(view -> back(dialog));
-        back.requestFocusFromTouch();
+        // Keep the safe default when touch mode would clear focus from Overwrite.
+        back.setFocusableInTouchMode(true);
+        back.getViewTreeObserver().addOnTouchModeChangeListener(inTouchMode -> {
+            if (inTouchMode && confirmDialog == dialog) back.requestFocus();
+        });
     }
 
     private void back(PickerDialog dialog) {
@@ -154,7 +162,11 @@ final class SavePicker {
         @Override
         public void onWindowFocusChanged(boolean hasFocus) {
             super.onWindowFocusChanged(hasFocus);
-            if (!hasFocus) pressedKey = KeyEvent.KEYCODE_UNKNOWN;
+            if (!hasFocus) {
+                pressedKey = KeyEvent.KEYCODE_UNKNOWN;
+            } else if (this == confirmDialog) {
+                getButton(BUTTON_NEGATIVE).requestFocus();
+            }
         }
 
         @Override
@@ -192,34 +204,58 @@ final class SavePicker {
                 return super.dispatchGenericMotionEvent(event);
             }
             if (activeDialog() != this) return true;
+            int device = event.getDeviceId();
+            if (lastController != device) {
+                activity.nativeObserveSavePickerController(request, device);
+                lastController = device;
+            }
             for (int i = 0; i < event.getHistorySize(); i++) {
-                horizontalHeld = moveStick(event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_X, i),
+                horizontalHeld = moveAxis(event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_X, i),
                         event.getHistoricalAxisValue(MotionEvent.AXIS_X, i), horizontalHeld, true);
-                verticalHeld = moveStick(event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_Y, i),
+                verticalHeld = moveAxis(event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_Y, i),
                         event.getHistoricalAxisValue(MotionEvent.AXIS_Y, i), verticalHeld, false);
             }
-            horizontalHeld = moveStick(event.getAxisValue(MotionEvent.AXIS_HAT_X),
+            horizontalHeld = moveAxis(event.getAxisValue(MotionEvent.AXIS_HAT_X),
                     event.getAxisValue(MotionEvent.AXIS_X), horizontalHeld, true);
-            verticalHeld = moveStick(event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+            verticalHeld = moveAxis(event.getAxisValue(MotionEvent.AXIS_HAT_Y),
                     event.getAxisValue(MotionEvent.AXIS_Y), verticalHeld, false);
             return true;
         }
 
-        private boolean moveStick(float hat, float stick, boolean held, boolean horizontal) {
-            if (Math.abs(hat) <= 0.25f && Math.abs(stick) <= 0.25f) return false;
-            float axis = Math.abs(hat) >= 0.5f ? hat : stick;
-            if (held || Math.abs(axis) < 0.5f) return held;
+        private int moveAxis(float hat, float stick, int held, boolean horizontal) {
+            int nextHeld = (isHeld(hat, (held & HAT_HELD) != 0) ? HAT_HELD : 0)
+                    | (isHeld(stick, (held & STICK_HELD) != 0) ? STICK_HELD : 0);
+            int direction = axisPress(hat, stick, nextHeld & ~held);
+            if (direction == 0) return nextHeld;
+            boolean forward = direction > 0;
             if (horizontal && this == confirmDialog) {
                 View focused = getCurrentFocus();
                 if (focused instanceof Button) {
-                    View next = focused.focusSearch(axis > 0 ? View.FOCUS_RIGHT : View.FOCUS_LEFT);
+                    View next = focused.focusSearch(forward ? View.FOCUS_RIGHT : View.FOCUS_LEFT);
                     if (next instanceof Button) next.requestFocusFromTouch();
                 }
             } else if (!horizontal && this == listDialog) {
-                int next = focusedRow() + (axis > 0 ? 1 : -1);
+                int next = focusedRow() + (forward ? 1 : -1);
                 focusRow(Math.max(0, Math.min(ids.length - 1, next)));
             }
-            return true;
+            return nextHeld;
         }
+    }
+
+    static int axisPress(float hat, float stick, int pressed) {
+        if (pressed == 0) return 0;
+        boolean hatPressed = (pressed & HAT_HELD) != 0;
+        float edge = hatPressed ? hat : stick;
+        float other = hatPressed ? stick : hat;
+        // A duplicate report can arrive in the next sample, not just the same
+        // one. Sub-threshold drift must not suppress a real button press.
+        if (pressed != (HAT_HELD | STICK_HELD) && Math.abs(other) >= 0.5f
+                && (edge > 0) == (other > 0)) return 0;
+        return edge > 0 ? 1 : -1;
+    }
+
+    private static boolean isHeld(float axis, boolean wasHeld) {
+        float magnitude = Math.abs(axis);
+        return wasHeld ? magnitude > 0.25f : magnitude >= 0.5f;
     }
 }

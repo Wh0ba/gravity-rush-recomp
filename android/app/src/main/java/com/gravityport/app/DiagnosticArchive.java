@@ -88,7 +88,7 @@ final class DiagnosticArchive {
 
     // Only the launcher process exports. Serialize its workers so pruning cannot remove active staging.
     static synchronized Path create(Path cacheDir, LogSelection log, String exitText,
-                                    String traceName, TraceSource traceSource) throws IOException {
+                                    TraceSource traceSource) throws IOException {
         Path directory = Files.createDirectories(cacheDir.resolve("diagnostics"));
         prune(directory);
         Path staging = Files.createTempFile(directory, ZIP_PREFIX, STAGING_SUFFIX);
@@ -100,7 +100,7 @@ final class DiagnosticArchive {
                     StringBuilder report = new StringBuilder(exitText);
                     if (log != null && log.runId() != null) appendLine(report, "Diagnostic run: " + log.runId());
                     if (traceSource != null) {
-                        String status = addTrace(zip, directory, traceName, traceSource, buffer);
+                        String status = addTrace(zip, directory, traceSource, buffer);
                         if (status != null) appendLine(report, status);
                     }
                     zip.putNextEntry(new ZipEntry("exit-reason.txt"));
@@ -124,8 +124,15 @@ final class DiagnosticArchive {
                 boolean archive = name.startsWith(ZIP_PREFIX);
                 boolean staging = name.endsWith(STAGING_SUFFIX) && (archive || name.startsWith(TRACE_PREFIX));
                 boolean completed = archive && name.endsWith(".zip");
-                if ((staging || completed) && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
-                        && (staging || Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff)) {
+                if (!staging && !completed) continue;
+                BasicFileAttributes attributes;
+                try {
+                    attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                } catch (NoSuchFileException e) {
+                    // Android may evict cache files while the directory is being scanned.
+                    continue;
+                }
+                if (attributes.isRegularFile() && (staging || attributes.lastModifiedTime().toMillis() < cutoff)) {
                     Files.deleteIfExists(entry);
                 }
             }
@@ -182,8 +189,8 @@ final class DiagnosticArchive {
         return new IOException("Game logs changed. Open diagnostics again.");
     }
 
-    private static String addTrace(ZipOutputStream zip, Path directory, String name, TraceSource source,
-                                   byte[] buffer) throws IOException {
+    private static String addTrace(ZipOutputStream zip, Path directory, TraceSource source, byte[] buffer)
+            throws IOException {
         Path staging = null;
         try {
             try (InputStream in = source.open()) {
@@ -201,8 +208,15 @@ final class DiagnosticArchive {
             } catch (IOException e) {
                 return "Android system trace omitted: read failed.";
             }
-            try (InputStream in = Files.newInputStream(staging)) {
-                zip.putNextEntry(new ZipEntry(name));
+            InputStream staged;
+            try {
+                staged = Files.newInputStream(staging);
+            } catch (NoSuchFileException e) {
+                return "Android system trace omitted: temporary file evicted.";
+            }
+            try (InputStream in = staged) {
+                // An ANR trace can be retained even if the process later exits for another reason.
+                zip.putNextEntry(new ZipEntry("trace.bin"));
                 copy(in, zip, buffer);
                 zip.closeEntry();
             }

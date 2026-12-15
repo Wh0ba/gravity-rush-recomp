@@ -22,7 +22,7 @@ final class GameDiagnostics {
     private GameDiagnostics() {}
 
     private record Exit(byte[] summary, Instant time, int pid, String reason, int code, int status,
-                        String description, String traceName, DiagnosticArchive.TraceSource traceSource) {
+                        String description, DiagnosticArchive.TraceSource traceSource) {
         String report() {
             return "Android game process exit\n"
                     + "Time (UTC): " + time + "\n"
@@ -46,15 +46,16 @@ final class GameDiagnostics {
         Path archive(Path cacheDir, boolean includeTrace) throws IOException {
             boolean trace = includeTrace && canIncludeTrace;
             return DiagnosticArchive.create(cacheDir, log, exit == null ? null : exit.report(),
-                    trace ? exit.traceName() : null, trace ? exit.traceSource() : null);
+                    trace ? exit.traceSource() : null);
         }
     }
 
     static List<Choice> discover(Context context, Path filesDir) {
-        List<Choice> choices = new ArrayList<>(3);
+        List<Choice> choices = new ArrayList<>(4);
         List<Exit> exits = Build.VERSION.SDK_INT >= 30 ? Api30.history(context) : Collections.emptyList();
         addLog(choices, exits, filesDir.resolve("gravityport.log"), "Most recent game log");
         addLog(choices, exits, filesDir.resolve("gravityport.prev.log"), "Older game log");
+        addLog(choices, exits, filesDir.resolve("gravityport.prev-fallback.log"), "Older game log (fallback)");
         if (!exits.isEmpty()) {
             Exit newest = exits.get(0);
             if (choices.stream().noneMatch(choice -> choice.exit() == newest)) {
@@ -98,11 +99,9 @@ final class GameDiagnostics {
                 for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(pkg, 0, 0)) {
                     if (!process.equals(exit.getProcessName())) continue;
                     int code = exit.getReason();
-                    String trace = Build.VERSION.SDK_INT >= 31 && code == ApplicationExitInfo.REASON_CRASH_NATIVE
-                            ? "trace.pb" : "trace.txt";
                     game.add(new Exit(exit.getProcessStateSummary(), Instant.ofEpochMilli(exit.getTimestamp()),
                             exit.getPid(), reason(code), code, exit.getStatus(), exit.getDescription(),
-                            trace, () -> openTrace(exit)));
+                            () -> openTrace(exit)));
                 }
                 return game;
             } catch (RuntimeException e) {

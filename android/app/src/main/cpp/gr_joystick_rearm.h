@@ -11,23 +11,22 @@ class GrJoystickRearm {
 public:
     using Axes = std::array<float, 8>; // Left X/Y, right X/Y, L/R triggers, hat X/Y.
 
-    void reset() {
-        enabled_ = true;
-        devices_.clear();
+    void clear() { devices_.clear(); }
+
+    void include(int32_t id) {
+        for (const auto &device : devices_) {
+            if (device.id == id) return;
+        }
+        devices_.push_back({id, 0xff});
     }
 
     void filter(int32_t id, Axes &axes) {
-        if (!enabled_) return;
         for (auto &device : devices_) {
             if (device.id == id) {
                 filter_pending(device.pending, axes);
                 return;
             }
         }
-        // The dialog owned the controller events. Treat each axis as held until
-        // we observe it neutral, even if some other axis or device moved first.
-        auto &device = devices_.emplace_back(Device{id, 0xff});
-        filter_pending(device.pending, axes);
     }
 
 private:
@@ -44,7 +43,6 @@ private:
     }
 
     std::vector<Device> devices_;
-    bool enabled_ = false;
 };
 
 #endif

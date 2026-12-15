@@ -318,7 +318,10 @@ static void msg_Init(GuestCtx *c) {
  * Result: mode @0, result @4 (0 ok, 1 cancel, 2 abort), buttonId @8, slotId @0xC, slotInfo* @0x10
  * (SlotInfo {isExist, slotParam*}). */
 enum { SD_OK, SD_USER_CANCELED, SD_ABORTED };
-enum { SD_IDLE, SD_RUNNING, SD_FINISHED };
+enum { SD_NONE, SD_RUNNING, SD_FINISHED };
+/* A completed subdialog leaves the main dialog running until Finish or Abort.
+ * Gravity Rush polls both in f_8114fcda before it reads the result. */
+enum SdPhase { SD_IDLE, SD_PENDING, SD_READY, SD_COMPLETE };
 static pthread_mutex_t g_sd_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_sd_next_request;
 static int32_t g_sd_startup_slot = -1;
@@ -326,7 +329,7 @@ static struct {
     uint64_t request;
     uint32_t offered;
     uint32_t mode, display, outcome, slot;
-    int status;
+    enum SdPhase phase;
     bool exists, slot_info_pending, subclosed;
     uint8_t param[SLOTPARAM_SIZE];
 } g_sd;
@@ -341,15 +344,6 @@ static void sd_close(void) {
     if (g_sd.request) {
         plat_savedata_close(g_sd.request);
         g_sd.request = 0;
-    }
-}
-
-static void sd_finish(uint32_t outcome) {
-    g_sd.status = SD_FINISHED;
-    g_sd.outcome = outcome;
-    if (outcome != SD_OK) {
-        g_sd.slot = 0;
-        g_sd.exists = false;
     }
 }
 
@@ -409,24 +403,9 @@ static void sd_resolve_auto(GuestCtx *c, uint32_t items, uint32_t count, uint32_
     g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_LEGACY, NULL);
 }
 
-static int sd_begin(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus,
-                    int32_t startup_slot) {
-    uint32_t seen = 0;
-    if (startup_slot >= 0) {
-        for (uint32_t i = 0; i < count; i++) {
-            if (R32(c, items + i * 16) != (uint32_t)startup_slot) continue;
-            if (slot_is_loadable(startup_slot, g_sd.param, NULL)) {
-                g_sd.slot = startup_slot;
-                g_sd.exists = true;
-                return SD_OK;
-            }
-            break;
-        }
-        RT_LOGW("savedata: startup slot %u unavailable", (uint32_t)startup_slot);
-        return SD_USER_CANCELED;
-    }
-
+static int sd_begin_picker(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus) {
     PlatSaveSlot rows[SAVE_SLOT_COUNT];
+    uint32_t seen = 0;
     uint32_t num = 0;
     int32_t focus_id = -1;
     bool have_newest = false;
@@ -463,27 +442,45 @@ static int sd_begin(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, 
     }
 
     uint64_t request = ++g_sd_next_request;
-    switch (plat_savedata_begin(request, g_sd.display, rows, num, focus_id)) {
-    case PLAT_SAVE_PENDING:
+    int response = plat_savedata_begin(request, g_sd.display, rows, num, focus_id);
+    if (response == PLAT_SAVE_PENDING) {
         g_sd.request = request;
-        g_sd.status = SD_RUNNING;
-        return SD_OK;
-    case PLAT_SAVE_AUTO:
-        sd_resolve_auto(c, items, count, kind, focus);
-        return SD_OK;
-    default:
-        return SD_USER_CANCELED;
+        g_sd.phase = SD_PENDING;
     }
+    return response;
 }
 
-static void sd_capture(GuestCtx *c, const char *what) {
+static uint32_t sd_begin(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus,
+                         int32_t startup_slot) {
+    if (startup_slot >= 0) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (R32(c, items + i * 16) != (uint32_t)startup_slot) continue;
+            if (slot_is_loadable(startup_slot, g_sd.param, NULL)) {
+                g_sd.slot = startup_slot;
+                g_sd.exists = true;
+                return SD_OK;
+            }
+            break;
+        }
+        RT_LOGW("savedata: startup slot %u unavailable", (uint32_t)startup_slot);
+        return SD_USER_CANCELED;
+    }
+    int response = plat_savedata_has_picker() ? sd_begin_picker(c, items, count, kind, focus) : PLAT_SAVE_AUTO;
+    if (response == PLAT_SAVE_PENDING) return SD_OK;
+    if (response != PLAT_SAVE_AUTO) return SD_USER_CANCELED;
+    sd_resolve_auto(c, items, count, kind, focus);
+    return SD_OK;
+}
+
+static void sd_capture(GuestCtx *c, bool continued) {
     uint32_t p = ARG(0);
     if (!p) { RET(0x80100600); return; }
     pthread_mutex_lock(&g_sd_lock);
     sd_close();
     g_sd.mode = R32(c, p + 0x50);
-    g_sd.display = R32(c, p + 0x54);
-    g_sd.status = SD_FINISHED;
+    uint32_t display = R32(c, p + 0x54);
+    if (!continued || display) g_sd.display = display;
+    g_sd.phase = SD_READY;
     g_sd.offered = 0;
     g_sd.slot = 0;
     g_sd.exists = false;
@@ -505,19 +502,23 @@ static void sd_capture(GuestCtx *c, const char *what) {
         if (!g_sd.slot_info_pending) sd_resolve_auto(c, items, count, kind, focus);
         g_sd.outcome = SD_OK;
     }
-    RT_LOGI("%s: mode %u disp %u list %08x status %d", what, g_sd.mode, g_sd.display, list, g_sd.status);
+    RT_LOGI("sceSaveDataDialog%s: mode %u disp %u list %08x substatus %d",
+            continued ? "Continue" : "Init", g_sd.mode, g_sd.display, list,
+            g_sd.phase == SD_PENDING ? SD_RUNNING : SD_FINISHED);
     pthread_mutex_unlock(&g_sd_lock);
     RET(0);
 }
 
-static void sd_Init(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogInit"); }
-static void sd_Continue(GuestCtx *c) { sd_capture(c, "sceSaveDataDialogContinue"); }
+static void sd_Init(GuestCtx *c) { sd_capture(c, false); }
+static void sd_Continue(GuestCtx *c) { sd_capture(c, true); }
 
 static void sd_poll(void) {
-    if (g_sd.status != SD_RUNNING) return;
+    if (g_sd.phase != SD_PENDING) return;
     int confirmed = 0;
     int slot = plat_savedata_poll(g_sd.request, &confirmed);
     if (slot == PLAT_SAVE_PENDING) return;
+    sd_close();
+    g_sd.phase = SD_READY;
     if (slot >= 0 && slot < SAVE_SLOT_COUNT && (g_sd.offered & (1u << slot))) {
         if (g_sd.display == 2) {
             if (!slot_is_loadable(slot, g_sd.param, NULL)) goto cancel;
@@ -528,25 +529,34 @@ static void sd_poll(void) {
             if (occupied && !confirmed) goto cancel;
         }
         g_sd.slot = slot;
-        sd_finish(SD_OK);
+        g_sd.outcome = SD_OK;
         return;
     }
 
 cancel:
-    sd_finish(SD_USER_CANCELED);
+    g_sd.exists = false;
+    g_sd.outcome = SD_USER_CANCELED;
 }
 
 static void sd_Status(GuestCtx *c) {
     pthread_mutex_lock(&g_sd_lock);
     sd_poll();
-    RET(g_sd.status);
+    RET(g_sd.phase == SD_IDLE ? SD_NONE : g_sd.phase == SD_COMPLETE ? SD_FINISHED : SD_RUNNING);
+    pthread_mutex_unlock(&g_sd_lock);
+}
+
+static void sd_SubStatus(GuestCtx *c) {
+    pthread_mutex_lock(&g_sd_lock);
+    sd_poll();
+    RET(g_sd.phase == SD_PENDING ? SD_RUNNING : g_sd.phase == SD_READY ? SD_FINISHED : SD_NONE);
     pthread_mutex_unlock(&g_sd_lock);
 }
 
 static void sd_Result(GuestCtx *c) {
     uint32_t r = ARG(0);
     pthread_mutex_lock(&g_sd_lock);
-    if (g_sd.status == SD_RUNNING) {
+    sd_poll();
+    if (g_sd.phase != SD_READY && g_sd.phase != SD_COMPLETE) {
         RET(0x80020410);
     } else if (!r) {
         RET(0x80100600);
@@ -565,18 +575,34 @@ static void sd_Result(GuestCtx *c) {
             uint32_t sp = R32(c, si + 4);
             if (sp && g_sd.exists) memcpy(G2H(sp), g_sd.param, SLOTPARAM_SIZE);
         }
-        sd_close();
         RT_LOGI("sceSaveDataDialogGetResult: mode %u -> slot %u exists %d", g_sd.mode, g_sd.slot, g_sd.exists);
         RET(0);
     }
     pthread_mutex_unlock(&g_sd_lock);
 }
 
+static void sd_Finish(GuestCtx *c) {
+    if (!ARG(0)) { RET(0x80020402); return; }
+    pthread_mutex_lock(&g_sd_lock);
+    sd_poll();
+    if (g_sd.phase == SD_READY) {
+        g_sd.phase = SD_COMPLETE;
+        RET(0);
+    } else {
+        RET(g_sd.phase == SD_PENDING ? 0x80020410 : 0x80020404);
+    }
+    pthread_mutex_unlock(&g_sd_lock);
+}
+
 static void sd_Abort(GuestCtx *c) {
     pthread_mutex_lock(&g_sd_lock);
-    if (g_sd.request) {
+    if (g_sd.phase == SD_PENDING || g_sd.phase == SD_READY) {
         sd_close();
-        sd_finish(SD_ABORTED);
+        g_sd.phase = SD_COMPLETE;
+        g_sd.outcome = SD_ABORTED;
+        g_sd.slot = 0;
+        g_sd.exists = false;
+        g_sd.slot_info_pending = false;
     }
     pthread_mutex_unlock(&g_sd_lock);
     RET(0);
@@ -584,9 +610,10 @@ static void sd_Abort(GuestCtx *c) {
 
 static void sd_SubClose(GuestCtx *c) {
     pthread_mutex_lock(&g_sd_lock);
-    if (g_sd.status == SD_RUNNING) {
+    if (g_sd.phase == SD_PENDING) {
         sd_close();
-        sd_finish(SD_OK);
+        g_sd.phase = SD_READY;
+        g_sd.outcome = SD_OK;
         g_sd.subclosed = true;    /* Programmatic close did not press a button. */
     }
     pthread_mutex_unlock(&g_sd_lock);
@@ -596,13 +623,8 @@ static void sd_SubClose(GuestCtx *c) {
 static void sd_Term(GuestCtx *c) {
     pthread_mutex_lock(&g_sd_lock);
     sd_close();
-    g_sd.status = SD_IDLE;
-    g_sd.mode = 0;
-    g_sd.outcome = SD_OK;
-    g_sd.slot = 0;
-    g_sd.exists = false;
-    g_sd.slot_info_pending = false;
-    g_sd.subclosed = false;
+    g_sd.phase = SD_IDLE;
+    g_sd.display = 0;
     pthread_mutex_unlock(&g_sd_lock);
     RET(0);
 }
@@ -668,7 +690,7 @@ const RtExport rt_exports_core_stubs[] = {
     E(sceMsgDialogInit, msg_Init), E(sceMsgDialogGetStatus, msg_Status), E(sceMsgDialogGetResult, msg_Result), E(sceMsgDialogTerm, msg_Term),
     E(sceSaveDataDialogInit, sd_Init), E(sceSaveDataDialogGetStatus, sd_Status), E(sceSaveDataDialogGetResult, sd_Result),
     E(sceSaveDataDialogTerm, sd_Term), E(sceSaveDataDialogAbort, sd_Abort), E(sceSaveDataDialogContinue, sd_Continue),
-    E(sceSaveDataDialogFinish, ret0), E(sceSaveDataDialogSubClose, sd_SubClose), E(sceSaveDataDialogGetSubStatus, sd_Status),
+    E(sceSaveDataDialogFinish, sd_Finish), E(sceSaveDataDialogSubClose, sd_SubClose), E(sceSaveDataDialogGetSubStatus, sd_SubStatus),
     E(sceNetCheckDialogInit, nc_Init), E(sceNetCheckDialogGetStatus, nc_Status), E(sceNetCheckDialogGetResult, nc_Result),
     E(sceNetCheckDialogTerm, nc_Term), E(sceNetCheckDialogAbort, ret0),
     E(sceNpTrophySetupDialogInit, tr_Init), E(sceNpTrophySetupDialogGetStatus, tr_Status),

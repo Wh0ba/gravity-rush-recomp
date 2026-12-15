@@ -238,6 +238,19 @@ and later.
 To keep a separate copy before importing or moving devices, use **Export save as
 ZIP**. That ZIP contains the current port save, not the original Vita backup.
 
+### Choose an installed save
+
+On Android builds with **Choose a save**, open it from **Ready to play** or
+Launcher settings. Select a checkpoint, tap **Play selected save**, then press
+**Continue** at the title screen. The selection applies once. If the game is
+already running, quit it before launching a different checkpoint.
+
+Starting with **Play** instead opens the in-game list when you press
+**Continue**. When the game offers a **Save** list, you can choose an empty slot
+or confirm before replacing an occupied one. A manual save can coexist with the
+autosave. **Choose a save** does not install or copy saves. The importer still
+installs only the chosen checkpoint, in slot 0.
+
 ### Build the bootstrap cache on a PC
 
 Use Linux or WSL 2 on Windows (not yet verified end to end), with `uv`, Clang, LLD, and
@@ -355,6 +368,18 @@ This changes only the game's driver. It doesn't require root or replace the
 phone's System driver. If it doesn't work, choose **System driver** again.
 The launcher's Turnip download is for Adreno, not Mali.
 
+### Share diagnostics after the game closes
+
+On Android builds with **Share game diagnostics**, open it in Launcher settings
+and select the log from the run you want to report. Use it before starting more
+runs: newer logs can replace older ones. On Android 11 and later the launcher
+can include the matching Android exit reason if the system still has it.
+If Android retained a system trace, you can opt to include it in the ZIP.
+Review the archive before sharing; it may contain local paths and system details.
+
+This is separate from **Share Log** and **Share performance CSV** in the
+in-game menu, which export data from the current run.
+
 ### Report a problem
 
 Open the in-game menu and choose **Share Log** before relaunching if you can.
@@ -364,6 +389,8 @@ can see which driver actually ran. For a visual problem, note the scene, what
 looked wrong, and whether it started after returning from Home. A short clip
 is optional. If the game closes before you can open the menu, include the last
 thing you saw and the exact error if one appeared.
+Use [launcher diagnostics](#share-diagnostics-after-the-game-closes) to attach
+the previous run if available.
 
 Use [GitHub Issues](https://github.com/notquite28/gravity-rush-recomp/issues).
 Review attachments before posting. Don't upload game dumps, licenses, keys,
@@ -592,11 +619,10 @@ Public distribution still requires the corresponding source and notices below.
   on their own version tracks. Move the changes into a versioned entry and use
   it for the GitHub draft notes. When the release goes public, add its link
   and publication date. Record actual checks and their limits in [PROGRESS.md](PROGRESS.md).
-- When the dual-source change ships, update [README.md](README.md) to link the
-  [test instructions](#test-dual-source-framebuffer-blending) and explain that
-  it is opt-in unless the release default has changed. Keep the README
-  unchanged until then. Use the device evidence in
-  [PROGRESS.md](PROGRESS.md#dual-source-blending-checks) and avoid promising
+- When the unreleased Android features ship, update their status in
+  [README.md](README.md). Keep dual-source blending labeled opt-in unless the
+  release default changes. Use the
+  [device checks](PROGRESS.md#dual-source-blending-checks) and avoid promising
   an FPS gain or a fix for the Poco hang without a matching test.
 - Restage early. If Termux has removed a pinned package, verify its replacement
   against the repository index and update the lock before building. Changes to
