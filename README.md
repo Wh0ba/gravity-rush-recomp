@@ -32,10 +32,12 @@ from your own PS Vita copy of *Gravity Rush*, PCSA00011 version 01.01.
    `.pkg` and its matching `work.bin` or `.rif`, choose **PKG + license** and
    follow the [PKG import guide](BUILD.md#import-a-pkg-and-license).
 3. If **Prepare game** appears, tap **Build on this device** and leave the
-   launcher open. This runs offline and can take several minutes. Already have
-   a compatible compiled ZIP? Import it here to skip the build. An in-place
-   update can retain both the game files and a compatible compiled build, so
-   you may see neither prompt.
+   launcher open. This runs offline with two compiler workers. If your APK
+   offers **Faster build (4 workers)**, you can use it for this build, but it
+   takes more memory and may heat up the device. Already have a compatible
+   compiled ZIP? Import it here to skip the build. An in-place update can
+   retain both the game files and a compatible compiled build, so you may see
+   neither prompt.
 4. Tap **Play**. Start with **30 fps** and **System driver**. Internal resolution
    defaults to **2×**. To use **1×**, open **Graphics → Internal resolution** in
    the launcher settings. If you're on **Ready to play**, launch the game first,
@@ -157,8 +159,10 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
      --out /path/to/gr-pc-build
    ```
 
-   If you have a `.pkg` and `work.bin` instead, see the
+   For a `.pkg` and `work.bin`, see the
    [PKG command and local key setup](BUILD.md#build-the-bootstrap-cache-on-a-pc).
+   The PC builder in this checkout also accepts `--compile-jobs N` when the
+   APK supports it. The v0.1.1 archive does not accept the flag.
 3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
    the phone. Use **Decrypted game ZIP** to import the dump if the game files
    are not already installed.

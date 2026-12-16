@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android bootstrap: **Faster build (4 workers)** is a per-build opt-in for
+  game code. Two workers remain the default, and either choice produces the
+  same compatible cache. Cold builds also skip an unused patch report.
+- PC builder: `--compile-jobs N` sets 1 to 8 compiler workers with a compatible
+  APK. Omit it to use the APK's default. PC builder v0.1.1 does not accept
+  this flag.
 - Added [experimental dual-source blending](BUILD.md#test-dual-source-framebuffer-blending),
   based on h5nlol's upstream renderer work. It lets supported GPUs blend some
   effects without the shader reading the old pixel. Normal play still uses

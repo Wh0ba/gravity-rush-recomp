@@ -117,7 +117,7 @@ def build(args):
     if output.exists() or output.is_symlink():
         raise ValueError(f'Output already exists: {output}')
     env = dict(os.environ)
-    for key in ('PYTHONHOME', 'PYTHONPATH', 'LIBCAPSTONE_PATH'):
+    for key in ('PYTHONHOME', 'PYTHONPATH', 'LIBCAPSTONE_PATH', 'GR_PC_COMPILE_JOBS'):
         env.pop(key, None)
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     subprocess.run([sys.executable, '-c', 'import capstone'], env=env, check=True)
@@ -129,11 +129,17 @@ def build(args):
         for tool, name in TOOLS.items():
             (native / name).symlink_to(required_tool(getattr(args, tool)))
         keys, elf_hash = extract(args.apk, tools, native)
+        if args.compile_jobs is not None:
+            recipe = tools / 'build_device_game.py'
+            if not recipe.is_file() or b'GR_PC_COMPILE_JOBS' not in recipe.read_bytes():
+                raise ValueError("This APK's build recipe does not support --compile-jobs; omit it or use a newer APK.")
         if (tools / 'elf.sha256').read_text().strip() != elf_hash:
             raise ValueError('APK and recipe ELF identities do not agree')
         files = dump_files(args, scratch, elf_hash)
         start_build = time.monotonic()
         print(f'Prepare inputs: {start_build - start:.1f}s', flush=True)
+        if args.compile_jobs is not None:
+            env['GR_PC_COMPILE_JOBS'] = str(args.compile_jobs)
         subprocess.run([sys.executable, '-B', tools / 'build_game_on_device.py', '--elf', files['eboot.bin.elf'],
                         '--tools', tools, '--work', work, '--output', compiled, '--native-dir', native],
                        env=env, check=True)
@@ -154,6 +160,8 @@ def main():
     parser.add_argument('--work-bin', type=Path, help='Matching work.bin for --pkg')
     parser.add_argument('--keys', type=Path, help='Private Vita import .grkeys bundle for --pkg')
     parser.add_argument('--out', type=Path, required=True, help='New private output directory')
+    parser.add_argument('--compile-jobs', type=int, choices=range(1, 9),
+                        help="Clang workers on this PC (default: use the APK's recipe)")
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--lld', default='ld.lld')
     parser.add_argument('--glslang', default='glslangValidator')

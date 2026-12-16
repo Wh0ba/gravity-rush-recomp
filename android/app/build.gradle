@@ -17,11 +17,17 @@ if (bootstrapTools != null && ['gr-build.zip', 'elf.sha256', 'game-build-keys.js
 if (bootstrapTools != null && !file("${bootstrapTools}/jniLibs/arm64-v8a/libgrimport.so").isFile()) {
     throw new GradleException('Restage bootstrapTools with stage_bootstrap.py to build the key-free importer')
 }
+def bootstrapSupportsCompileJobs = false
 if (bootstrapTools != null) {
     def keys = new groovy.json.JsonSlurper().parse(file("${bootstrapTools}/assets/game-build-keys.json"))
     def hostAbi = file('../../runtime/guest_host_abi.h').text =~ /(?m)^#define GR_GUEST_ABI_VERSION (\d+)u$/
     if (!hostAbi.find() || keys.schema != 1 || keys.hostAbi != hostAbi.group(1).toInteger()) {
         throw new GradleException('Restage bootstrapTools for the current guest host ABI and cache schema')
+    }
+    // Match the PC builder's check against the recipe actually bundled in the APK.
+    bootstrapSupportsCompileJobs = new java.util.zip.ZipFile(file("${bootstrapTools}/assets/gr-build.zip")).withCloseable { zip ->
+        def recipe = zip.getEntry('build_device_game.py')
+        recipe != null && zip.getInputStream(recipe).getText('UTF-8').contains('GR_PC_COMPILE_JOBS')
     }
 }
 
@@ -35,6 +41,7 @@ android {
         applicationId (maliDiagnostic ? 'com.gravityport.app.bootstrap.malidiag'
                 : bootstrapTools == null ? 'com.gravityport.app' : 'com.gravityport.app.bootstrap')
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
+        buildConfigField 'boolean', 'GR_BOOTSTRAP_SUPPORTS_COMPILE_JOBS', String.valueOf(bootstrapSupportsCompileJobs)
         buildConfigField 'boolean', 'GR_MALI_DIAGNOSTIC', String.valueOf(maliDiagnostic)
         manifestPlaceholders = [launcherLabel: maliDiagnostic ? '@string/app_name_mali_preview' : '@string/app_name']
         minSdk 29

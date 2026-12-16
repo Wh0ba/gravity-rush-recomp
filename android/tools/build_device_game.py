@@ -77,7 +77,7 @@ def generate(args, env):
         raise BuildError('Verify 60 fps patches: incomplete stage-2 patch set')
 
     command = [sys.executable, '-B', '-u', args.tools / 'recomp/main.py',
-               '--elf', args.elf, '--meta-dir', meta, '--low-memory',
+               '--elf', args.elf, '--meta-dir', meta, '--low-memory', '--no-patch-site-report',
                '--per-file', str(FUNCTIONS_PER_SHARD)]
     gen = args.work / 'gen'
     patched = args.work / 'gen60'
@@ -112,7 +112,17 @@ def generate(args, env):
     return shards + [gen / 'func_table.c', gen / 'data_patches.c', abi]
 
 
-def compile_game(args, env, sources):
+def compile_jobs(env) -> int:
+    try:
+        jobs = int(env.get('GR_PC_COMPILE_JOBS', '2'))
+    except ValueError:
+        jobs = 0
+    if not 1 <= jobs <= 8:
+        raise BuildError('GR_PC_COMPILE_JOBS must be an integer from 1 to 8')
+    return jobs
+
+
+def compile_game(args, env, sources, jobs):
     clang = args.native_dir / 'libgr_clang.so'
     resource = args.tools / 'clang-resource'
     sysroot = args.tools / 'sysroot'
@@ -128,7 +138,7 @@ def compile_game(args, env, sources):
     try:
         while done < total:
             # Bound memory and keep the linker input order independent of completion order.
-            while len(running) < 2 and (job := next(pending, None)) is not None:
+            while len(running) < jobs and (job := next(pending, None)) is not None:
                 source, obj = job
                 child = subprocess.Popen(command + ['-c', source, '-o', obj],
                                          cwd=args.work, env=env, start_new_session=True)
@@ -142,7 +152,7 @@ def compile_game(args, env, sources):
                     raise BuildError(f'Compile {source.name}: clang exited with status {status}')
                 done += 1
                 progress(6, f'Compiling native game code ({done} of {total} files complete)', done, total)
-            if running and (len(running) == 2 or done + len(running) == total):
+            if running and (len(running) == jobs or done + len(running) == total):
                 time.sleep(0.05)
     finally:
         for child in running:
@@ -179,6 +189,7 @@ def link_game(args, env, objects):
 
 
 def build(args, env):
+    jobs = compile_jobs(env)
     require_executable(args.native_dir / 'libgr_clang.so')
     require_executable(args.native_dir / 'libgr_lld.so')
     if not (args.native_dir / 'libgravityport.so').is_file():
@@ -187,7 +198,7 @@ def build(args, env):
     sources = generate(args, env)
     print(f'Generate dual-rate guest: {time.monotonic() - start:.1f}s', flush=True)
     start = time.monotonic()
-    objects = compile_game(args, env, sources)
-    print(f'Compile native guest with two workers: {time.monotonic() - start:.1f}s', flush=True)
+    objects = compile_game(args, env, sources, jobs)
+    print(f'Compile native guest with {jobs} workers: {time.monotonic() - start:.1f}s', flush=True)
     progress(6, 'Linking the native game library')
     shutil.move(link_game(args, env, objects), args.output / 'game.so')

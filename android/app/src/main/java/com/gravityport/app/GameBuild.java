@@ -20,8 +20,13 @@ import java.util.zip.ZipInputStream;
 
 /** Builds and publishes a native guest module from the locally imported game. */
 final class GameBuild {
+    final boolean faster;
     private volatile boolean cancelled;
     private volatile Process child;
+
+    GameBuild(boolean faster) {
+        this.faster = faster;
+    }
 
     static final class Progress {
         private static final String PREFIX = "GR_BUILD:\t";
@@ -64,6 +69,15 @@ final class GameBuild {
             android.util.Log.w("GravityPort", "Could not read game build-cache keys", e);
         }
         return null;
+    }
+
+    static boolean needsGame(Context c) {
+        try {
+            return GameBuildCache.open(c).needsGame();
+        } catch (IOException e) {
+            android.util.Log.w("GravityPort", "Could not check for compiled game code", e);
+            return false;
+        }
     }
 
     static boolean canReuseLegacy(Context c) {
@@ -179,6 +193,8 @@ final class GameBuild {
         env.put("LIBCAPSTONE_PATH", nativeDir);
         env.put("TMPDIR", work.toString());
         env.put("PYTHONDONTWRITEBYTECODE", "1");
+        // Use the existing recipe override; the worker count is not a build input.
+        env.put("GR_PC_COMPILE_JOBS", faster ? "4" : "2");
         checkCancelled();
         Process p = pb.start();
         child = p;

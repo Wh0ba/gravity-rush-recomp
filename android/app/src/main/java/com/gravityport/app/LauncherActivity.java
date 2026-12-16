@@ -88,7 +88,7 @@ public class LauncherActivity extends Activity {
     private static final int REQ_BUILD_IN = 79, REQ_BUILD_OUT = 80;
     private static final String SYSTEM_DRIVER = "System driver";
     private Button play, chooseSave, chooseDriver, importDriver, fetchDriver;
-    private Button importSave, exportSave, buildOnDevice, readyDriverDisclosure;
+    private Button importSave, exportSave, buildOnDevice, fasterBuildOnDevice, readyDriverDisclosure;
     private TextView driverStatus, driverInstallStatus;
     private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
@@ -144,9 +144,13 @@ public class LauncherActivity extends Activity {
     }
 
     private static final class GameBuildOperation {
-        final GameBuild build = new GameBuild();
+        final GameBuild build;
         GameBuild.Progress progress = new GameBuild.Progress(1, 0, 0, "Unpacking offline build tools");
         WorkResult result;
+
+        GameBuildOperation(boolean faster) {
+            build = new GameBuild(faster);
+        }
     }
 
     private static final class DriverInstallOperation {
@@ -634,7 +638,11 @@ public class LauncherActivity extends Activity {
             }
             LinearLayout local = card(body);
             hint(local, "Prepare any missing game code or shaders offline. This can take several minutes.");
-            buildOnDevice = actionButton(local, "Build on this device", true, this::chooseLocalBuild);
+            buildOnDevice = actionButton(local, "Build on this device", true, () -> chooseLocalBuild(false));
+            if (BuildConfig.GR_BOOTSTRAP_SUPPORTS_COMPILE_JOBS && GameBuild.needsGame(this)) {
+                fasterBuildOnDevice = actionButton(local, "Faster build (4 workers)", false,
+                        this::confirmFasterBuild);
+            }
             LinearLayout transfer = card(body);
             hint(transfer, "Import a compatible compiled build to skip building on this device.");
             importCompiledBuild = actionButton(transfer, "Import compiled build ZIP", false, this::confirmBuildImport);
@@ -1833,7 +1841,8 @@ public class LauncherActivity extends Activity {
         dismissDiagnostics();
         dismissInstalledSaves();
         renderedWork = null;
-        play = chooseSave = importSave = exportSave = buildOnDevice = updateButton = readyDriverDisclosure = null;
+        play = chooseSave = importSave = exportSave = updateButton = readyDriverDisclosure = null;
+        buildOnDevice = fasterBuildOnDevice = null;
         importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
         driverStatus = driverInstallStatus = progressText = keysLabel = pkgLabel = licLabel = null;
         progressBar = null;
@@ -1846,6 +1855,7 @@ public class LauncherActivity extends Activity {
         if (play != null) play.setEnabled(enabled);
         if (chooseSave != null) chooseSave.setEnabled(enabled && installedSaveWorker == null);
         if (buildOnDevice != null) buildOnDevice.setEnabled(enabled);
+        if (fasterBuildOnDevice != null) fasterBuildOnDevice.setEnabled(enabled);
         if (importSave != null) importSave.setEnabled(enabled);
         if (exportSave != null) exportSave.setEnabled(enabled);
         if (importCompiledBuild != null) importCompiledBuild.setEnabled(enabled);
@@ -2363,7 +2373,15 @@ public class LauncherActivity extends Activity {
         startActivity(i);
     }
 
-    private void chooseLocalBuild() {
+    private void confirmFasterBuild() {
+        if (isLauncherBusy()) return;
+        new AlertDialog.Builder(this).setTitle("Build with 4 workers?")
+                .setMessage("Uses more memory and may heat up your device. If the build fails, try Build on this device, which uses 2 workers. This choice applies only to this build.")
+                .setPositiveButton("Build with 4 workers", (d, w) -> chooseLocalBuild(true))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void chooseLocalBuild(boolean faster) {
         if (isLauncherBusy()) return;
         if (!hasGameData()) {
             showSetup();
@@ -2372,11 +2390,11 @@ public class LauncherActivity extends Activity {
         if (GameBuild.canReuseLegacy(this)) {
             new AlertDialog.Builder(this).setTitle("Reuse the previous game build?")
                     .setMessage("Choose Reuse only if the saved build came from the compatible Vita3K-source download version of this app. Older builds did not record their inputs. If you are unsure, rebuild.")
-                    .setPositiveButton("Reuse", (d, w) -> prepareGame(true))
-                    .setNeutralButton("Rebuild", (d, w) -> prepareGame(false))
+                    .setPositiveButton("Reuse", (d, w) -> prepareGame(true, faster))
+                    .setNeutralButton("Rebuild", (d, w) -> prepareGame(false, faster))
                     .setNegativeButton("Cancel", null).show();
         } else {
-            prepareGame(false);
+            prepareGame(false, faster);
         }
     }
 
@@ -2460,10 +2478,10 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void prepareGame(boolean reuseLegacy) {
+    private void prepareGame(boolean reuseLegacy, boolean faster) {
         if (isLauncherBusy()) return;
         BUILD_CACHE_BUSY.set(true);
-        GameBuildOperation op = new GameBuildOperation();
+        GameBuildOperation op = new GameBuildOperation(faster);
         activeGameBuild = op;
         Context context = getApplicationContext();
         showGameBuildUi(op);
@@ -2508,7 +2526,9 @@ public class LauncherActivity extends Activity {
         if (op.result.success()) {
             if (setupPage != SetupPage.READY) showPreparationMissing();
         } else if (op.result.error() != null) {
-            showMessage("Could not build Gravity Rush", op.result.error());
+            String error = op.result.error();
+            if (op.build.faster) error += "\n\nTry Build on this device to use 2 workers.";
+            showMessage("Could not build Gravity Rush", error);
         }
     }
 

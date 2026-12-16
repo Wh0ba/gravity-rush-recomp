@@ -267,6 +267,36 @@ cache at 60 fps on the Qualcomm System driver. The run was about seven minutes
 shorter than the historical Retroid build. The changes ran together, so this
 does not isolate either change's contribution.
 
+### Four-worker build checks
+
+A Retroid Pocket 6 rebuilt game code twice with the same shaders already
+cached. The test APKs differed only in the compiler worker default for the
+build. The number of active Clang processes was sampled on the device.
+
+| Workers | Time to compilation | Compile and link | Total to Ready to play | Lowest sampled available RAM |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 4m 48s | 8m 24s | 13m 13s | 3.05 GiB |
+| 4 | 4m 47s | 5m 31s | 10m 18s | 2.91 GiB |
+
+Four workers saved 2m 55s (22%) in this one pair of runs. The four-worker guest
+rendered the opening scene at 30 fps on the Qualcomm system driver. The
+two-worker APK also returned to **Prepare game** after cancellation, reused
+its cache on a second **Play**, and loaded the matching PC-built ZIP without
+rebuilding. These runs do not establish memory or thermal limits for other
+devices.
+
+On a Ryzen 7 7700 using the same dump and Clang/LLD, the revised recipe cut
+guest generation from 203.5s to 167.5s. Compiling the same generated C took
+177.3s with two workers and 97.1s with four. All three linked guest binaries
+matched byte for byte.
+
+A separate PC experiment cut shader translation from 63.2s to 17.3s with four
+workers. All 617 shaders translated, and the 1,335 output files matched.
+The full PC prototype took 4m 41s through writing both ZIPs. The old recipe's
+separately timed stages totaled 7m 28s. Parallel shader translation is not
+shipped. Storing the compiled ZIP without compression saved about 1.4s but
+grew it from 32.6 MB to 86.6 MB, so ZIP compression stayed unchanged.
+
 ## Intermittent rendering issues
 
 - **Dialogue text flashes in the top-left.** Reported when tapping to advance a dialogue bubble: the same text briefly appears outside the bubble, then disappears. The 60 fps recording of two advances in the Kat/Dusty dialogue showed the old text clear and the next line appear normally. A later retry also did not reproduce the flash. On recurrence, note the line being advanced and whether the flashed text is the outgoing or incoming line. Capture the tap and the next few frames before changing settings.

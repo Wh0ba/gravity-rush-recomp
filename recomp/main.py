@@ -95,10 +95,10 @@ def emit_support(out, funcs, imports, extra_imports=()):
 def apply_patches(im, path, stage):
     """Apply verified patches (never the 'rejected' list) with stage <= N to the in-memory image, so that
     folded literals / movw-movt immediates come out patched. Returns the applied entries."""
-    from elfload import Segment
     with open(path) as fh:
         j = json.load(fh)
     out = []
+    buffers = {}
     for e in j['patches']:
         if int(e.get('stage', 99)) > stage:
             continue
@@ -109,14 +109,16 @@ def apply_patches(im, path, stage):
         if seg is None:
             raise SystemExit('patch %s: address %#x not in a file-backed segment' % (e['id'], a))
         o = a - seg.vaddr
-        cur = seg.data[o:o + len(orig)]
+        buf = buffers.get(seg)
+        cur = (seg.data if buf is None else buf)[o:o + len(orig)]
         if cur != orig:
             raise SystemExit('patch %s at %#x: original bytes mismatch (%s != %s)' % (e['id'], a, cur.hex(), orig.hex()))
-        seg.data = seg.data[:o] + new + seg.data[o + len(new):]
+        if buf is None:
+            buf = buffers[seg] = bytearray(seg.data)
+        buf[o:o + len(new)] = new
         out.append(dict(e, addr_i=a, new_b=new))
-    if im.text is not im.segs[0]:
-        im.text = im.segs[0]
-    im.text = im.segs[0]
+    for seg, buf in buffers.items():
+        seg.data = bytes(buf)
     print('patches: applied %d entries (stage <= %d) from %s' % (len(out), stage, path))
     return out
 
@@ -188,6 +190,7 @@ def main(argv=None):
     ap.add_argument('--test-mode', action='store_true', help='flags live at exits (diff testing)')
     ap.add_argument('--patches', action='append', default=None, help='patch set JSON (e.g. meta/patches_60fps.json); repeatable, applied in order')
     ap.add_argument('--stage', type=int, default=1, help='apply patches with stage <= N')
+    ap.add_argument('--no-patch-site-report', action='store_true', help='skip the diagnostic patch_sites.txt report')
     ap.add_argument('--patched-out', help='also emit a variant from the stock discovery; patches must preserve discovery')
     args = ap.parse_args(argv)
     if args.patched_out and (not args.patches or args.only or
@@ -262,7 +265,7 @@ def emit_variant(args, disc, funcs, out, applied, t0):
     stats['files'] = fileno
     emit_support(out, {a: funcs.get(a, True) for a in addrs}, disc.imports)
     emit_data_patches(out, applied)
-    if applied:
+    if applied and not args.no_patch_site_report:
         check_patch_sites(applied, tr, funcs, out)
     stats['unsupported_hist'] = hist.most_common()
     stats['time'] = time.monotonic() - t0

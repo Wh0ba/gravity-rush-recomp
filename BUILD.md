@@ -147,12 +147,17 @@ Copy the resulting `.grkeys` file to your phone, tap **Choose Vita key bundle** 
 The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. The optional Vita3K support download needs a connection on the phone. ZIP import, PKG import with cached keys or a local bundle, and the game build work offline. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
 
 After you import the game, the bootstrap opens **Ready to play** if a
-compatible build is already installed. Otherwise, **Prepare game** offers two
-choices:
+compatible build is already installed. Otherwise, **Prepare game** offers
+these choices:
 
-- **Build on this device** builds the shared 30/60 fps library and translates
-  shaders offline. Keep the launcher open until **Ready to play** appears.
-  You don't need Termux.
+- **Build on this device** builds the shared 30/60 fps library with two
+  compiler workers and translates shaders offline. Keep the launcher open
+  until **Ready to play** appears. You don't need Termux.
+- **Faster build (4 workers)** appears if the game library is missing or
+  incompatible and the APK supports changing the worker count. This choice
+  applies to one build and does not change cache compatibility. It uses more
+  memory and may heat up your device. If it fails, retry with **Build on this
+  device**.
 - **Import compiled build ZIP** skips compilation if the ZIP matches this
   build. If the app rejects the ZIP, it returns to **Prepare game** without
   starting a build.
@@ -257,11 +262,11 @@ Use Linux or WSL 2 on Windows (not yet verified end to end), with `uv`, Clang, L
 `glslangValidator`. For a PKG, also install a native C compiler (`cc`) and
 prepare a private `.grkeys` bundle using the local Vita3K instructions above.
 Use the same trusted ARM64 bootstrap APK that you install on the phone.
-Download the source archive from [PC builder v0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1),
-extract it, and run the command from its root. The builder uses the recipe in
-the APK you pass it. Bootstrap 0.3.9 and later use shared 30/60 fps discovery
-and two compiler workers.
-The ZIPs are for Android only. This tool does not build a Windows executable.
+Run the command from the root of this checkout. The published
+[PC builder v0.1.1 source archive](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1)
+also supports the command below. The builder uses the recipe from the APK you
+pass it. Bootstrap 0.3.9 introduced shared 30/60 fps discovery and two compiler
+workers by default. The ZIPs are for Android only, not a Windows executable.
 
 ```sh
 uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
@@ -273,6 +278,13 @@ uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
 If you already have the decrypted files, replace `--pkg`, `--work-bin`, and
 `--keys` with `--dump /private/decrypted-game`. The tool prints separate times
 for preparing the inputs, building game code and shaders, and writing the ZIPs.
+With a compatible APK, add `--compile-jobs N` to select 1 to 8 Clang workers
+on the PC. More workers can use more RAM. Use the
+[PC builder from this checkout](android/tools/build_bootstrap_on_pc.py) for
+this flag; PC builder v0.1.1 rejects it. Omit the flag for older APKs or to
+keep the selected APK's default. The worker count does not change the ZIP's
+cache keys or the two-worker default on Android.
+
 On the phone, import `decrypted-dump.zip` through **Decrypted game ZIP** if
 needed. Choose **Import compiled build ZIP** on **Prepare game** or under
 **Saves & data**, then select `compiled-build.zip` before pressing **Play**.

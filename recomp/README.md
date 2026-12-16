@@ -100,7 +100,9 @@ GR_GEN_DIR=gen60 python recomp/test/difftest.py func --limit 2500
 - `<out>/data_patches.c` exports `g_data_patches[]` / `g_data_patch_count` (`struct GuestDataPatch` in guest.h)
   with every `data32` patch. The runtime must apply these to guest memory after loading seg1, because seg1
   is writable and is never constant-folded. Without `--patches` the table is empty (count 0).
-- `<out>/patch_sites.txt` lists patched instructions that land somewhere the translator treats specially
-  (IT block, conditional, branch target, IT instruction, movw/movt feeding a const-resolved call), and patches
-  that are not decoded as code.
+- `<out>/patch_sites.txt` lists patch sites that were not decoded as code or
+  need special handling, such as instructions inside an IT block. Pass
+  `--no-patch-site-report` to skip the report without changing patch validation
+  or generated code. The Android bootstrap skips it; manual builds write it by
+  default. Skipping leaves any report already in the output directory untouched.
 - 30 fps `gen/` stays the default output.
