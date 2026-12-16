@@ -282,8 +282,9 @@ Four workers saved 2m 55s (22%) in this one pair of runs. The four-worker guest
 rendered the opening scene at 30 fps on the Qualcomm system driver. The
 two-worker APK also returned to **Prepare game** after cancellation, reused
 its cache on a second **Play**, and loaded the matching PC-built ZIP without
-rebuilding. These runs do not establish memory or thermal limits for other
-devices.
+rebuilding. These APKs tested the two worker counts, not the final launcher
+confirmation for **Faster build (4 workers)**. The runs do not establish
+memory or thermal limits for other devices.
 
 On a Ryzen 7 7700 using the same dump and Clang/LLD, the revised recipe cut
 guest generation from 203.5s to 167.5s. Compiling the same generated C took

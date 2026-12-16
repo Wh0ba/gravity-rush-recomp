@@ -157,7 +157,7 @@ these choices:
   incompatible and the APK supports changing the worker count. This choice
   applies to one build and does not change cache compatibility. It uses more
   memory and may heat up your device. If it fails, retry with **Build on this
-  device**.
+  device**. The published 0.4.1 APK does not offer this choice.
 - **Import compiled build ZIP** skips compilation if the ZIP matches this
   build. If the app rejects the ZIP, it returns to **Prepare game** without
   starting a build.
@@ -281,9 +281,10 @@ for preparing the inputs, building game code and shaders, and writing the ZIPs.
 With a compatible APK, add `--compile-jobs N` to select 1 to 8 Clang workers
 on the PC. More workers can use more RAM. Use the
 [PC builder from this checkout](android/tools/build_bootstrap_on_pc.py) for
-this flag; PC builder v0.1.1 rejects it. Omit the flag for older APKs or to
-keep the selected APK's default. The worker count does not change the ZIP's
-cache keys or the two-worker default on Android.
+this flag. Neither the v0.1.1 builder nor the recipe in the published 0.4.1
+APK supports it. Omit the flag to use the selected APK's default. Selecting
+a worker count does not change the ZIP's cache keys, but the ZIP must still
+match the APK installed on your phone.
 
 On the phone, import `decrypted-dump.zip` through **Decrypted game ZIP** if
 needed. Choose **Import compiled build ZIP** on **Prepare game** or under
@@ -631,11 +632,27 @@ Public distribution still requires the corresponding source and notices below.
   on their own version tracks. Move the changes into a versioned entry and use
   it for the GitHub draft notes. When the release goes public, add its link
   and publication date. Record actual checks and their limits in [PROGRESS.md](PROGRESS.md).
-- When the unreleased Android features ship, update their status in
-  [README.md](README.md). Keep dual-source blending labeled opt-in unless the
-  release default changes. Use the
-  [device checks](PROGRESS.md#dual-source-blending-checks) and avoid promising
-  an FPS gain or a fix for the Poco hang without a matching test.
+- Check the features in [Unreleased](CHANGELOG.md#unreleased) against the
+  signed candidate before moving them into the release notes. Update their
+  status in [README.md](README.md) when they ship. Keep the PC builder
+  option separate from the APK notes unless a compatible builder download
+  is published alongside it.
+- On the candidate, try **Faster build (4 workers)** from **Prepare game**
+  and verify that a later default build returns to two workers. The
+  [Retroid timings](PROGRESS.md#four-worker-build-checks) used cached shaders
+  and did not test the final confirmation prompt. Check that the PC builder
+  accepts `--compile-jobs` with the candidate APK and that the resulting ZIP
+  imports without a rebuild.
+- Check the in-game save list for readable rows, confirmation before an
+  overwrite, and physical controller input. Check that the launcher's
+  diagnostics ZIP matches the selected run and that trace inclusion is
+  optional. The [prior device checks](PROGRESS.md#android-save-picker-and-previous-run-diagnostics-checks)
+  did not verify those paths after the follow-up fixes.
+- Keep dual-source blending labeled opt-in unless the release default
+  changes. Check the default and opt-in paths in the same scene at matched
+  settings before making a quality or performance claim. The
+  [prior device checks](PROGRESS.md#dual-source-blending-checks) do not show an
+  FPS gain or a fix for the Poco hang.
 - Restage early. If Termux has removed a pinned package, verify its replacement
   against the repository index and update the lock before building. Changes to
   a bundled Python dependency can invalidate both game and shader caches.

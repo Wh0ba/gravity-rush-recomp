@@ -161,8 +161,9 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
 
    For a `.pkg` and `work.bin`, see the
    [PKG command and local key setup](BUILD.md#build-the-bootstrap-cache-on-a-pc).
-   The PC builder in this checkout also accepts `--compile-jobs N` when the
-   APK supports it. The v0.1.1 archive does not accept the flag.
+   To use `--compile-jobs N`, run the command from this checkout with a
+   bootstrap APK whose bundled recipe supports it. The v0.1.1 source
+   archive and the published 0.4.1 APK do not support this option.
 3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
    the phone. Use **Decrypted game ZIP** to import the dump if the game files
    are not already installed.
@@ -215,6 +216,8 @@ up the previous save and leaves the import source untouched.
 
 ### Unreleased Android features
 
+- [Build game code with four compiler workers](BUILD.md#build-and-play-on-the-phone)
+  as a one-time choice on **Prepare game**. The default is still two workers.
 - [Choose an installed save](BUILD.md#choose-an-installed-save) to load a
   specific checkpoint without reimporting it.
 - [Share game diagnostics from the launcher](BUILD.md#share-diagnostics-after-the-game-closes)

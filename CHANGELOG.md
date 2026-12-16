@@ -2,23 +2,36 @@
 
 ## Unreleased
 
-- Android bootstrap: **Faster build (4 workers)** is a per-build opt-in for
-  game code. Two workers remain the default, and either choice produces the
-  same compatible cache. Cold builds also skip an unused patch report.
-- PC builder: `--compile-jobs N` sets 1 to 8 compiler workers with a compatible
-  APK. Omit it to use the APK's default. PC builder v0.1.1 does not accept
-  this flag.
-- Added [experimental dual-source blending](BUILD.md#test-dual-source-framebuffer-blending),
-  based on h5nlol's upstream renderer work. It lets supported GPUs blend some
-  effects without the shader reading the old pixel. Normal play still uses
-  the existing path.
-- Android: [choose an installed save](BUILD.md#choose-an-installed-save) from
-  the launcher, or use the in-game load list. The save list asks before
-  overwriting an occupied slot. The importer still installs one checkpoint.
-- Android: [share previous-run diagnostics](BUILD.md#share-diagnostics-after-the-game-closes)
-  from the launcher, with a matching Android exit reason and optional system
-  trace when available. The save picker and previous-run diagnostics are
-  adapted from [h5nlol's upstream work](https://github.com/h5nlol/GRportStaticRecomp/commit/b43fa24663d18301859780fee05fb1a50d5bd595).
+### Android bootstrap
+
+- On **Prepare game**, choose [**Faster build (4 workers)**](BUILD.md#build-and-play-on-the-phone)
+  to compile missing game code with four workers for that build. **Build on
+  this device** still uses two. Four workers use more memory but don't change
+  cache compatibility for the same APK. In one [Retroid Pocket 6 comparison](PROGRESS.md#four-worker-build-checks)
+  with shaders already cached, game preparation took 10m 18s instead of 13m 13s.
+- [Choose an installed save](BUILD.md#choose-an-installed-save) in the
+  launcher, then press **Continue** at the title screen to load it. You can
+  also choose a slot from the in-game load list. When the game offers the
+  save list, it asks before replacing an occupied slot. Import still installs
+  one checkpoint; it doesn't merge a backup's slots.
+- Use [**Share game diagnostics**](BUILD.md#share-diagnostics-after-the-game-closes)
+  in the launcher if the game closed before you could share its log. On
+  Android 11 or later, the ZIP can include the matching exit reason and, if
+  Android retained one, a system trace you choose to include.
+- [Experimental dual-source framebuffer blending](BUILD.md#test-dual-source-framebuffer-blending)
+  is available on supported Vulkan drivers. It is off by default. Eligible
+  draws can blend without reading the old pixel from the shader; other
+  draws keep the original path.
+
+The save picker, previous-run diagnostics, and blending experiment adapt
+[h5nlol's upstream work](https://github.com/h5nlol/GRportStaticRecomp/commit/b43fa24663d18301859780fee05fb1a50d5bd595).
+
+### PC builder
+
+- The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
+  accepts `--compile-jobs N` to select 1 to 8 compiler workers with a
+  compatible APK. Omit it to use the APK's default. The published v0.1.1
+  builder and the recipe in the published Android 0.4.1 APK don't support it.
 
 ## [Android bootstrap 0.4.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.1) - 2026-12-13
 
