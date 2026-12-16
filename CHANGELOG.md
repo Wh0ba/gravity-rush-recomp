@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-### Android bootstrap
+### PC builder
+
+- The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
+  accepts `--compile-jobs N` to select 1 to 8 compiler workers with a
+  compatible APK. Omit it to use the APK's default. The published v0.1.1
+  builder and the recipe in the published Android 0.4.1 APK don't support it.
+
+## Android bootstrap 0.4.2 (draft)
+
+Android version code: `15`.
+
+Install over 0.4.1 to keep imported game files, saves, settings, and drivers.
+Don't uninstall or clear app data. If **Prepare game** opens, build on the
+device or import a compiled ZIP made for 0.4.2.
 
 - On **Prepare game**, choose [**Faster build (4 workers)**](BUILD.md#build-and-play-on-the-phone)
   to compile missing game code with four workers for that build. **Build on
@@ -25,13 +38,6 @@
 
 The save picker, previous-run diagnostics, and blending experiment adapt
 [h5nlol's upstream work](https://github.com/h5nlol/GRportStaticRecomp/commit/b43fa24663d18301859780fee05fb1a50d5bd595).
-
-### PC builder
-
-- The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
-  accepts `--compile-jobs N` to select 1 to 8 compiler workers with a
-  compatible APK. Omit it to use the APK's default. The published v0.1.1
-  builder and the recipe in the published Android 0.4.1 APK don't support it.
 
 ## [Android bootstrap 0.4.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.1) - 2026-12-13
 

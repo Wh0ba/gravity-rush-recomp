@@ -632,8 +632,8 @@ Public distribution still requires the corresponding source and notices below.
   on their own version tracks. Move the changes into a versioned entry and use
   it for the GitHub draft notes. When the release goes public, add its link
   and publication date. Record actual checks and their limits in [PROGRESS.md](PROGRESS.md).
-- Check the features in [Unreleased](CHANGELOG.md#unreleased) against the
-  signed candidate before moving them into the release notes. Update their
+- Check the features in the [changelog](CHANGELOG.md) against the signed
+  candidate before publishing the release notes. Update their
   status in [README.md](README.md) when they ship. Keep the PC builder
   option separate from the APK notes unless a compatible builder download
   is published alongside it.
