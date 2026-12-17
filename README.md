@@ -93,7 +93,7 @@ save APIs. It does not emulate the Vita CPU while you play.
 ## Status
 
 - Get the published Android APK from [Releases](https://github.com/notquite28/gravity-rush-recomp/releases).
-  See [what changed in 0.4.1](CHANGELOG.md#android-bootstrap-041---2026-12-13).
+  See [what changed in 0.4.2](CHANGELOG.md#android-bootstrap-042---2026-12-17).
   Install updates over the existing app with the same signing certificate.
   Don't uninstall or clear data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
@@ -214,7 +214,7 @@ from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
 Choose a checkpoint when prompted, then use **Continue** in game. The app backs
 up the previous save and leaves the import source untouched.
 
-### Unreleased Android features
+### Android 0.4.2
 
 - [Build game code with four compiler workers](BUILD.md#build-and-play-on-the-phone)
   as a one-time choice on **Prepare game**. The default is still two workers.
@@ -225,8 +225,7 @@ up the previous save and leaves the import source untouched.
 - [Dual-source framebuffer blending](BUILD.md#test-dual-source-framebuffer-blending)
   is experimental and opt-in. The original blend path is still the default.
 
-These changes are in source builds, not the published 0.4.1 APK. The save
-picker, previous-run diagnostics, and blending experiment build on
+The save picker, previous-run diagnostics, and blending experiment build on
 [h5nlol's upstream work](https://github.com/h5nlol/GRportStaticRecomp/commit/b43fa24663d18301859780fee05fb1a50d5bd595).
 
 ## Android troubleshooting

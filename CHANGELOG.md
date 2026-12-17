@@ -9,13 +9,14 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-## Android bootstrap 0.4.2 (draft)
+## [Android bootstrap 0.4.2](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.2) - 2026-12-17
 
 Android version code: `15`.
 
 Install over 0.4.1 to keep imported game files, saves, settings, and drivers.
-Don't uninstall or clear app data. If **Prepare game** opens, build on the
-device or import a compiled ZIP made for 0.4.2.
+Don't uninstall or clear app data. Both the game code and shader cache keys
+changed from 0.4.1. On **Prepare game**, build on the device or import a
+compiled ZIP made for 0.4.2.
 
 - On **Prepare game**, choose [**Faster build (4 workers)**](BUILD.md#build-and-play-on-the-phone)
   to compile missing game code with four workers for that build. **Build on

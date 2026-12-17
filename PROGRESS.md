@@ -2,6 +2,18 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Android bootstrap 0.4.2
+
+The [release build](https://github.com/notquite28/gravity-rush-recomp/actions/runs/49920831162)
+passed the unsigned and signed payload audits, update certificate check, and
+16 KB alignment check. The [APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.2)
+is ARM64, version code 15. Comparing it with the signed 0.4.1 APK confirmed
+that both cache keys changed and the guest ABI stayed the same.
+
+The release candidate smoke test was reported successful. The report did not
+specify which device or which individual save, controller, diagnostics, and
+cache paths were exercised.
+
 ## Dual-source blending checks
 
 The [implementation guide](docs/dual-source-blending.md) describes what we
