@@ -29,9 +29,10 @@ the guest ABI and shader contract did not change.
   tool staging run matched the project recipes but changed tool bytes and
   both cache keys. The candidate retains the audited 0.4.2 tool kit rather
   than forcing a rebuild for a host-only fix. Both keys match 0.4.2.
-- Still unverified: first Play with an empty cache on the release candidate,
-  and whether music returns on affected devices. Compare title music and
-  menu effects in the same setup before changing the driver or frame rate.
+- The exact APK from the [0.4.3 release](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.3)
+  updated the Retroid Pocket 6 in place from version code 17 to 18. The
+  tester reported that background music works. First Play from an empty
+  cache and playback on the other devices in issue #11 were not verified.
 
 ## Android bootstrap 0.4.2
 

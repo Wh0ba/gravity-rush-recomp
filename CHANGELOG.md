@@ -9,18 +9,18 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-## Android bootstrap 0.4.3
+## [Android bootstrap 0.4.3](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.3) - 2026-12-18
 
 Android version code: `18`.
 
-- Corrected the audio output status the port reports to the game. The old
-  status said the game did not control the audio output. This addresses a
-  possible cause of missing background music in [issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11).
-  Playback on affected devices is not yet confirmed.
+- Corrected the audio output status the port reports to the game. Background
+  music was confirmed working on a Retroid Pocket 6. See
+  [issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11) for
+  the other device reports.
 
 Install over 0.4.2 or the audio-test APK. Do not uninstall or clear app data.
-The signed candidate matches both 0.4.2 build cache keys, so compatible
-compiled game code and shaders can be reused.
+Both build cache keys match 0.4.2, so compatible compiled game code and
+shaders can be reused.
 
 ## [Android bootstrap 0.4.2](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.2) - 2026-12-17
 

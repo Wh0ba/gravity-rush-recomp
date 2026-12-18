@@ -93,7 +93,7 @@ save APIs. It does not emulate the Vita CPU while you play.
 ## Status
 
 - Get the published Android APK from [Releases](https://github.com/notquite28/gravity-rush-recomp/releases).
-  See [what changed in 0.4.2](CHANGELOG.md#android-bootstrap-042---2026-12-17).
+  See [what changed in 0.4.3](CHANGELOG.md#android-bootstrap-043---2026-12-18).
   Install updates over the existing app with the same signing certificate.
   Don't uninstall or clear data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
