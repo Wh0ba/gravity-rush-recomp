@@ -2,6 +2,37 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Android bootstrap 0.4.3 audio hotfix
+
+[Issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11)
+contains two reports. The RG556 CSV shows uneven frame pacing but does not
+record audio or identify the audio symptom. The separate missing-music report
+shows both title music bank files opening, the ATRAC9 decoder running without
+logged decode errors, and Android opening a stereo output stream. The log
+does not show whether the decoder or game mixer produced audible music.
+
+The game imports `sceAudioOutGetAdopt`. The port returned `0` even though it
+does not hand audio output to a system music player. The
+[Vita audio API](https://github.com/vitasdk/vita-headers/blob/master/include/psp2/audioout.h)
+defines `1` as adopted, which also matches Vita3K. The host now reports `1`;
+the guest ABI and shader contract did not change.
+
+- The standalone media build and the MAIN, BGM, and VOICE import checks
+  passed. The PCM output smoke test opened the stream but reported
+  `PACING OFF`; it did not verify output timing.
+- The ARM64 `0.4.2-audio-test` APK passed the signature, 16 KB alignment, and
+  payload checks. Its cache keys matched 0.4.2 byte for byte. Android
+  installed it over 0.4.2 on a Retroid Pocket 6 and reported version code 17.
+  The app was not launched as part of the install check.
+- The non-debuggable ARM64 release candidate, version code 18, passed both
+  payload audits, the update certificate check, and 16 KB alignment. A fresh
+  tool staging run matched the project recipes but changed tool bytes and
+  both cache keys. The candidate retains the audited 0.4.2 tool kit rather
+  than forcing a rebuild for a host-only fix. Both keys match 0.4.2.
+- Still unverified: first Play with an empty cache on the release candidate,
+  and whether music returns on affected devices. Compare title music and
+  menu effects in the same setup before changing the driver or frame rate.
+
 ## Android bootstrap 0.4.2
 
 The [release build](https://github.com/notquite28/gravity-rush-recomp/actions/runs/49920831162)

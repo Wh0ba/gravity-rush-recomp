@@ -195,7 +195,7 @@ static void ao_GetRestSample(GuestCtx *c) {
     if (port < 0 || port >= AO_MAX_PORTS || !g_ao[port].used) { RET(0x80260003); return; }
     RET(g_ao[port].count);
 }
-static void ao_GetAdopt(GuestCtx *c) { RET(0); }   /* 0: this application is not displaced by system BGM */
+static void ao_GetAdopt(GuestCtx *c) { RET(1); }   /* This process retains audio output; there is no system BGM to take it over. */
 static void ao_ret0(GuestCtx *c) { RET(0); }
 
 #define AUDIO_OUT_EXPORTS \
