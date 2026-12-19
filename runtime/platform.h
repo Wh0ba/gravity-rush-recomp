@@ -70,7 +70,7 @@ enum { PLAT_SAVE_AUTO = -3, PLAT_SAVE_PENDING = -2, PLAT_SAVE_CANCEL = -1 };
 typedef struct PlatSaveSlot {
     int32_t id;
     int32_t occupied;
-    uint8_t label[192];   /* fixed-width UTF-8 title[64] and subtitle[128] */
+    uint8_t metadata[0x34c];   /* Original slot parameter bytes, or zeros if unavailable. */
 } PlatSaveSlot;
 /* Hosts without a picker use legacy auto-selection without building rows. */
 int plat_savedata_has_picker(void);

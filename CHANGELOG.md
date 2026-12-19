@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Android bootstrap
+
+- The in-game save picker now shows thumbnails, dates, and episode names when
+  available. Open a slot's info panel to see the details Gravity Rush saved,
+  including play time, reputation, and precious gems.
+
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)

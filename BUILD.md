@@ -251,10 +251,16 @@ Launcher settings. Select a checkpoint, tap **Play selected save**, then press
 already running, quit it before launching a different checkpoint.
 
 Starting with **Play** instead opens the in-game list when you press
-**Continue**. When the game offers a **Save** list, you can choose an empty slot
-or confirm before replacing an occupied one. A manual save can coexist with the
-autosave. **Choose a save** does not install or copy saves. The importer still
-installs only the chosen checkpoint, in slot 0.
+**Continue**. In unreleased builds, the list shows the thumbnail, date, and
+episode when available. Tap **Info** or press controller **Y** to read details
+such as play time, reputation, and precious gems without loading the checkpoint.
+Press **Back** to return to the slot list. Recovered saves may not have these
+details. Android bootstrap 0.4.2 and 0.4.3 do not have **Info** or **Y** support.
+
+When the game offers a **Save** list, you can choose an empty slot or confirm
+before replacing an occupied one. A manual save can coexist with the autosave.
+**Choose a save** does not install or copy saves. The importer still installs
+only the chosen checkpoint, in slot 0.
 
 ### Build the bootstrap cache on a PC
 

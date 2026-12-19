@@ -1378,8 +1378,8 @@ bool post_save_picker(JNIEnv *env, jobject activity, uint64_t request, int32_t m
     if (!ids) return false;
     jintArray occupied = env->NewIntArray(count);
     if (!occupied) return false;
-    jobjectArray labels = env->NewObjectArray(count, byte_array_cls, nullptr);
-    if (!labels) return false;
+    jobjectArray metadata = env->NewObjectArray(count, byte_array_cls, nullptr);
+    if (!metadata) return false;
 
     if (count != 0) {
         jint values[kSaveSlotCount];
@@ -1391,17 +1391,18 @@ bool post_save_picker(JNIEnv *env, jobject activity, uint64_t request, int32_t m
         if (env->ExceptionCheck()) return false;
     }
     for (uint32_t i = 0; i < count; ++i) {
-        constexpr jsize label_size = sizeof(slots[i].label);
-        jbyteArray label = env->NewByteArray(label_size);
-        if (!label) return false;
-        env->SetByteArrayRegion(label, 0, label_size, reinterpret_cast<const jbyte *>(slots[i].label));
+        constexpr jsize metadata_size = sizeof(slots[i].metadata);
+        jbyteArray slot_metadata = env->NewByteArray(metadata_size);
+        if (!slot_metadata) return false;
+        env->SetByteArrayRegion(slot_metadata, 0, metadata_size,
+                                reinterpret_cast<const jbyte *>(slots[i].metadata));
         if (env->ExceptionCheck()) return false;
-        env->SetObjectArrayElement(labels, i, label);
+        env->SetObjectArrayElement(metadata, i, slot_metadata);
         if (env->ExceptionCheck()) return false;
-        env->DeleteLocalRef(label);
+        env->DeleteLocalRef(slot_metadata);
     }
     env->CallVoidMethod(activity, show, static_cast<jlong>(request), static_cast<jint>(mode),
-                        static_cast<jint>(focus_id), ids, occupied, labels);
+                        static_cast<jint>(focus_id), ids, occupied, metadata);
     return !env->ExceptionCheck();
 }
 

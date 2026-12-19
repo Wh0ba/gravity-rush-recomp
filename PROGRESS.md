@@ -2,6 +2,24 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## In-game save picker overlay
+
+The Android **Continue** picker shows the slot's thumbnail, timestamp, and
+episode when present. **Info** or controller **Y** opens the game's saved
+details without choosing a slot. Back returns to the same row. Recovered
+checkpoints can still load without details or a thumbnail.
+
+- The focused save dialog test passed for native and `sdslot.dat` metadata,
+  absent metadata, cancellation, and overwrite handling. The Android input
+  gate and joystick rearm checks passed.
+- A local Android 35 emulator ran the actual picker UI with fixture save
+  metadata. Touch and injected controller events exercised Info, Back,
+  selection, and the safe overwrite default; explicit overwrite required
+  its own action. The ARM64 bootstrap built and passed the payload audit
+  with unchanged guest and shader cache keys.
+- Actual game rendering under the overlay and physical controller input on
+  a handheld have not been verified.
+
 ## Android bootstrap 0.4.3 audio hotfix
 
 [Issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11)

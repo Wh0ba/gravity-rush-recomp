@@ -56,6 +56,7 @@ static void mkparents(const char *path) {
 }
 #define SLOTPARAM_SIZE 0x34C
 #define SAVE_SLOT_COUNT 20
+_Static_assert(sizeof ((PlatSaveSlot *)0)->metadata == SLOTPARAM_SIZE, "slot metadata size mismatch");
 static void slot_file(char *out, size_t cap, uint32_t id) { snprintf(out, cap, "%s/save/sce_sys/slot%u.bin", io_data_root(), id); }
 
 static void payload_file(char *out, size_t cap, uint32_t id) { snprintf(out, cap, "%s/save/data%04u.bin", io_data_root(), id); }
@@ -105,7 +106,8 @@ static bool slot_has_title_or_year(const uint8_t *param) {
     return param[4] || param[0x30C] || param[0x30D];
 }
 
-enum SlotReadMode { SLOT_LEGACY, SLOT_REGULAR, SLOT_STRICT };
+/* The picker uses strict validation but keeps the bytes as stored on disk. */
+enum SlotReadMode { SLOT_LEGACY, SLOT_REGULAR, SLOT_STRICT, SLOT_PICKER };
 
 /* sdslot.dat coordinates: "SDSL" header, per-slot used bytes at 0x200,
  * 0x400-byte entries at 0x400 + id*0x400, each starting with the slot parameter. */
@@ -118,7 +120,7 @@ static bool sdslot_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool
     uint8_t hdr[8], scratch[SLOTPARAM_SIZE];
     uint8_t *param = out ? out : scratch;
     bool ok = fread(hdr, 1, sizeof hdr, f) == sizeof hdr && memcmp(hdr, "SDSL", 4) == 0;
-    if (ok && mode == SLOT_STRICT) {
+    if (ok && (mode == SLOT_STRICT || mode == SLOT_PICKER)) {
         int used = fseek(f, 0x200 + (long)id, SEEK_SET) == 0 ? fgetc(f) : EOF;
         ok = used != EOF && used != 0;
         if (occupied) *occupied = ok;
@@ -126,7 +128,7 @@ static bool sdslot_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool
     ok = ok && fseek(f, 0x400 + (long)id * 0x400, SEEK_SET) == 0
          && fread(param, 1, SLOTPARAM_SIZE, f) == SLOTPARAM_SIZE && slot_has_title_or_year(param);
     fclose(f);
-    if (ok && out) {
+    if (ok && out && mode != SLOT_PICKER) {
         memset(out, 0, 4);
         memcpy(out + 0x31C, "GRSLOT2", 8);
     }
@@ -135,12 +137,11 @@ static bool sdslot_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool
 
 /* Regular reads preserve legacy metadata decoding but reject non-regular files.
  * Strict loads require a valid native record, or a used table record if absent. */
-static bool slot_read_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, bool *native) {
+static bool slot_read_param(uint32_t id, uint8_t *out, enum SlotReadMode mode) {
     char sf[1024]; slot_file(sf, sizeof sf, id);
-    bool missing = false, strict = mode == SLOT_STRICT;
+    bool missing = false, strict = mode == SLOT_STRICT || mode == SLOT_PICKER;
     uint64_t size;
     FILE *f = mode == SLOT_LEGACY ? fopen(sf, "rb") : save_open_regular(sf, &size, &missing);
-    if (native) *native = f != NULL;
     if (!f) return (!strict || missing) && sdslot_param(id, out, mode, NULL);
 
     size_t n = strict && size != SLOTPARAM_SIZE ? 0 : fread(out, 1, SLOTPARAM_SIZE, f);
@@ -152,12 +153,12 @@ static bool slot_read_param(uint32_t id, uint8_t *out, enum SlotReadMode mode, b
     bool marked = memcmp(out + 0x31C, "GRSLOT2", 8) == 0;
     if (strict && (!slot_has_title_or_year(out) || (marked && (out[0] || out[1] || out[2] || out[3]))))
         return false;
-    if (!marked) memset(out, 0, 4);    /* Legacy native files stored status 1. */
+    if (!marked && mode != SLOT_PICKER) memset(out, 0, 4);    /* Legacy native files stored status 1. */
     return true;
 }
 
-static bool slot_is_loadable(uint32_t id, uint8_t *param, bool *native) {
-    if (id >= SAVE_SLOT_COUNT || !slot_read_param(id, param, SLOT_STRICT, native)) return false;
+static bool slot_is_loadable(uint32_t id, uint8_t *param, enum SlotReadMode mode) {
+    if (id >= SAVE_SLOT_COUNT || !slot_read_param(id, param, mode)) return false;
 
     char path[1024]; payload_file(path, sizeof path, id);
     uint64_t size;
@@ -219,7 +220,7 @@ static void au_DataSave(GuestCtx *c) {
 }
 static void au_SlotGetParam(GuestCtx *c) {
     uint8_t sp[SLOTPARAM_SIZE];
-    bool ok = slot_read_param(ARG(0), sp, SLOT_LEGACY, NULL);
+    bool ok = slot_read_param(ARG(0), sp, SLOT_LEGACY);
     RT_LOGI("savedata: SlotGetParam(slot %u) -> %s", ARG(0), ok ? "found" : "SLOT_NOT_FOUND");
     if (!ok) { RET(0x80100641); return; }   /* SLOT_NOT_FOUND */
     if (ARG(1)) memcpy(G2H(ARG(1)), sp, SLOTPARAM_SIZE);
@@ -352,16 +353,16 @@ static uint64_t slot_mtime(const uint8_t *param) {
     return ((((((uint64_t)dt[0] * 13 + dt[1]) * 32 + dt[2]) * 24 + dt[3]) * 60 + dt[4]) * 60 + dt[5]);
 }
 
-static bool slot_save_info(uint32_t id, uint8_t *param, bool *exists, bool *native) {
+static bool slot_save_info(uint32_t id, uint8_t *param, bool *exists, enum SlotReadMode mode) {
     char file[1024];
     slot_file(file, sizeof file, id);
     bool missing = false;
     FILE *f = save_open_regular(file, NULL, &missing);
-    *native = f != NULL;
     if (f) {
         *exists = fread(param, 1, SLOTPARAM_SIZE, f) == SLOTPARAM_SIZE;
         fclose(f);
-        if (*exists && memcmp(param + 0x31C, "GRSLOT2", 8) != 0) memset(param, 0, 4);
+        if (*exists && mode != SLOT_PICKER && memcmp(param + 0x31C, "GRSLOT2", 8) != 0)
+            memset(param, 0, 4);
         return true;
     }
     if (!missing && save_entry_exists(file)) {
@@ -369,7 +370,7 @@ static bool slot_save_info(uint32_t id, uint8_t *param, bool *exists, bool *nati
         return true;
     }
     bool used = false;
-    *exists = sdslot_param(id, param, SLOT_STRICT, &used);
+    *exists = sdslot_param(id, param, mode, &used);
     if (used) return true;
     payload_file(file, sizeof file, id);
     return save_entry_exists(file);
@@ -384,7 +385,7 @@ static void sd_resolve_auto(GuestCtx *c, uint32_t items, uint32_t count, uint32_
             for (uint32_t i = 0; i < count; i++) {
                 uint32_t id = R32(c, items + i * 16);
                 uint8_t param[SLOTPARAM_SIZE];
-                if (!slot_read_param(id, param, SLOT_LEGACY, NULL)) continue;
+                if (!slot_read_param(id, param, SLOT_LEGACY)) continue;
                 uint64_t key = slot_mtime(param);
                 if (!g_sd.exists || key > best) {
                     best = key;
@@ -400,7 +401,7 @@ static void sd_resolve_auto(GuestCtx *c, uint32_t items, uint32_t count, uint32_
             if (R32(c, items + i * 16) == focus) { g_sd.slot = focus; break; }
         }
     }
-    g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_LEGACY, NULL);
+    g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_LEGACY);
 }
 
 static int sd_begin_picker(GuestCtx *c, uint32_t items, uint32_t count, uint32_t kind, uint32_t focus) {
@@ -415,24 +416,23 @@ static int sd_begin_picker(GuestCtx *c, uint32_t items, uint32_t count, uint32_t
         if (id >= SAVE_SLOT_COUNT || (seen & (1u << id))) continue;
         seen |= 1u << id;
 
-        uint8_t param[SLOTPARAM_SIZE];
-        bool exists, occupied, native;
+        PlatSaveSlot *row = &rows[num];
+        bool exists, occupied;
         if (g_sd.display == 2) {
-            if (!slot_is_loadable(id, param, &native)) continue;
+            if (!slot_is_loadable(id, row->metadata, SLOT_PICKER)) continue;
             occupied = exists = true;
         } else {
-            occupied = slot_save_info(id, param, &exists, &native);
+            occupied = slot_save_info(id, row->metadata, &exists, SLOT_PICKER);
         }
-        PlatSaveSlot *row = &rows[num++];
+        num++;
         row->id = id;
         row->occupied = occupied;
-        if (native && exists) memcpy(row->label, param + 4, sizeof row->label);
-        else memset(row->label, 0, sizeof row->label);
+        if (!exists) memset(row->metadata, 0, sizeof row->metadata);
         g_sd.offered |= 1u << id;
 
         if (num == 1 || (kind == 8 && id == focus)) focus_id = id;
         if (kind == 6 && occupied) {
-            uint64_t key = exists ? slot_mtime(param) : 0;
+            uint64_t key = exists ? slot_mtime(row->metadata) : 0;
             if (!have_newest || key > newest) {
                 have_newest = true;
                 newest = key;
@@ -455,7 +455,7 @@ static uint32_t sd_begin(GuestCtx *c, uint32_t items, uint32_t count, uint32_t k
     if (startup_slot >= 0) {
         for (uint32_t i = 0; i < count; i++) {
             if (R32(c, items + i * 16) != (uint32_t)startup_slot) continue;
-            if (slot_is_loadable(startup_slot, g_sd.param, NULL)) {
+            if (slot_is_loadable(startup_slot, g_sd.param, SLOT_STRICT)) {
                 g_sd.slot = startup_slot;
                 g_sd.exists = true;
                 return SD_OK;
@@ -521,11 +521,10 @@ static void sd_poll(void) {
     g_sd.phase = SD_READY;
     if (slot >= 0 && slot < SAVE_SLOT_COUNT && (g_sd.offered & (1u << slot))) {
         if (g_sd.display == 2) {
-            if (!slot_is_loadable(slot, g_sd.param, NULL)) goto cancel;
+            if (!slot_is_loadable(slot, g_sd.param, SLOT_STRICT)) goto cancel;
             g_sd.exists = true;
         } else {
-            bool native;
-            bool occupied = slot_save_info(slot, g_sd.param, &g_sd.exists, &native);
+            bool occupied = slot_save_info(slot, g_sd.param, &g_sd.exists, SLOT_STRICT);
             if (occupied && !confirmed) goto cancel;
         }
         g_sd.slot = slot;
@@ -568,7 +567,7 @@ static void sd_Result(GuestCtx *c) {
         uint32_t si = R32(c, r + 0x10);
         if (si) {
             if (g_sd.slot_info_pending) {
-                g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_REGULAR, NULL);
+                g_sd.exists = slot_read_param(g_sd.slot, g_sd.param, SLOT_REGULAR);
                 g_sd.slot_info_pending = false;
             }
             W32(c, si, g_sd.exists);

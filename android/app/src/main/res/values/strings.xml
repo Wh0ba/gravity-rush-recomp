@@ -52,4 +52,17 @@
     <string name="menu_quit">Quit game</string>
     <string name="menu_quit_confirm">Quit Gravity Rush? Progress since the last save is lost.</string>
     <string name="menu_cancel">Cancel</string>
+    <string name="save_picker_load">Load game</string>
+    <string name="save_picker_save">Save game</string>
+    <string name="save_picker_close">Close</string>
+    <string name="save_picker_back">Back</string>
+    <string name="save_picker_slot">Slot %1$d</string>
+    <string name="save_picker_named_slot">Slot %1$d: %2$s</string>
+    <string name="save_picker_empty_slot">Slot %1$d (empty)</string>
+    <string name="save_picker_info">Info</string>
+    <string name="save_picker_info_slot">Save information for slot %1$d</string>
+    <string name="save_picker_info_hint">Y: Save information</string>
+    <string name="save_picker_info_title">Save information</string>
+    <string name="save_picker_overwrite_title">Overwrite save?</string>
+    <string name="save_picker_overwrite">Overwrite</string>
 </resources>

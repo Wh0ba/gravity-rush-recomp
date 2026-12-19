@@ -138,6 +138,10 @@ static void create_saves(void) {
     make_dir("save/sce_sys");
     slot_metadata(old_slot, "Older native checkpoint", 2018);
     strcpy((char *)old_slot + 0x44, "Episode 3");
+    strcpy((char *)old_slot + 0xC4, "Play Time: 01:23\nReputation: 42\nPrecious Gems: 103");
+    strcpy((char *)old_slot + 0x2C4, "app0:/sysdata/icon_manual.png");
+    old_slot[0x312] = 12;
+    old_slot[SLOT_SIZE - 1] = 0x81;
     old_slot[0] = 1;    /* A legacy port file with no GRSLOT2 marker. */
     write_file("save/sce_sys/slot0.bin", old_slot, sizeof old_slot);
     slot_metadata(invalid_slot, "Invalid native checkpoint", 2020);
@@ -150,10 +154,18 @@ static void create_saves(void) {
     table_slot(3, "Table must not rescue slot 3", 2021, true);
     table_slot(4, "Stale unused entry", 2024, false);
     table_slot(7, "Newer table checkpoint", 2022, true);
+    uint8_t *imported = table + 8 * SLOT_STRIDE;
+    imported[0] = 1;
+    strcpy((char *)imported + 0x44, "Episode 7");
+    strcpy((char *)imported + 0xC4, "Play Time: 04:56\nReputation: 87\nPrecious Gems: 211");
+    strcpy((char *)imported + 0x2C4, "app0:/sysdata/icon_autosave.png");
+    imported[0x312] = 21;
+    imported[SLOT_SIZE - 1] = 0xDA;
     table[0x200 + 6] = 1;    /* Occupied even without a loadable record. */
     table_slot(20, "Auxiliary data", 2023, true);
     write_file("save/sce_sys/sdslot.dat", table, sizeof table);
-    memcpy(new_slot, table + 8 * SLOT_STRIDE, sizeof new_slot);
+    memcpy(new_slot, imported, sizeof new_slot);
+    new_slot[0] = 0;
     memcpy(new_slot + 0x31C, "GRSLOT2", 8);
 
     const unsigned ids[] = { 0, 3, 4, 7, 20 };
@@ -421,10 +433,9 @@ static void test_modal_load(void) {
     open_picker(2, ids, 6, 6, 0);
     assert(picker.mode == 2 && picker.focus == 7 && picker.count == 2);
     assert(picker.rows[0].id == 0 && picker.rows[0].occupied == 1);
-    assert(memcmp(picker.rows[0].label, old_slot + 4, sizeof picker.rows[0].label) == 0);
+    assert(memcmp(picker.rows[0].metadata, old_slot, SLOT_SIZE) == 0);
     assert(picker.rows[1].id == 7 && picker.rows[1].occupied == 1);
-    uint8_t blank[sizeof picker.rows[1].label] = {0};
-    assert(memcmp(picker.rows[1].label, blank, sizeof blank) == 0);
+    assert(memcmp(picker.rows[1].metadata, table + 8 * SLOT_STRIDE, SLOT_SIZE) == 0);
     assert(CALL(sceSaveDataDialogGetStatus, 0) == 1);
     assert(CALL(sceSaveDataDialogGetSubStatus, 0) == 1);
     uint8_t before[PARAM + SLOT_SIZE - RESULT];
@@ -458,9 +469,14 @@ static void test_modal_save(void) {
     open_picker(1, ids, 8, 0, 0);
     assert(picker.mode == 1 && picker.focus == 5 && picker.count == 6);
     const int expected[] = { 5, 4, 0, 3, 7, 6 };
+    const uint8_t blank[SLOT_SIZE] = {0};
+    const uint8_t *expected_metadata[] = {
+        blank, blank, old_slot, invalid_slot, table + 8 * SLOT_STRIDE, blank,
+    };
     for (size_t i = 0; i < 6; i++) {
         assert(picker.rows[i].id == expected[i]);
         assert(picker.rows[i].occupied == (i != 0));
+        assert(memcmp(picker.rows[i].metadata, expected_metadata[i], SLOT_SIZE) == 0);
     }
     submit(5, false);
     expect_result(2, 0, 5, NULL);

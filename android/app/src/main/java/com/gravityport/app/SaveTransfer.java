@@ -313,7 +313,7 @@ final class SaveTransfer {
                 String label = slotLabel(id, metadata);
                 LocalDateTime date = slotDate(metadata);
                 slots.add(date == null ? new InstalledSlot(id, label, Long.MIN_VALUE)
-                        : new InstalledSlot(id, label + "\n" + SLOT_DATE.format(date), date.toEpochSecond(ZoneOffset.UTC)));
+                        : new InstalledSlot(id, label + "\n" + formatSlotDate(date), date.toEpochSecond(ZoneOffset.UTC)));
             } catch (IOException invalid) {
                 // A bad checkpoint does not hide the remaining saves.
             }
@@ -330,7 +330,7 @@ final class SaveTransfer {
         }
     }
 
-    private static LocalDateTime slotDate(byte[] metadata) {
+    static LocalDateTime slotDate(byte[] metadata) {
         ByteBuffer date = ByteBuffer.wrap(metadata, 0x30c, 12).order(ByteOrder.LITTLE_ENDIAN);
         int year = Short.toUnsignedInt(date.getShort());
         if (year == 0 || year > 9999) return null;
@@ -341,6 +341,10 @@ final class SaveTransfer {
         }
     }
 
+    static String formatSlotDate(LocalDateTime date) {
+        return date == null ? "" : SLOT_DATE.format(date);
+    }
+
     static String slotLabel(int id, byte[] metadata) {
         String title = slotText(metadata, 4, 64);
         String subtitle = slotText(metadata, 0x44, 128);
@@ -349,9 +353,13 @@ final class SaveTransfer {
     }
 
     static String slotText(byte[] metadata, int start, int size) {
+        return slotString(metadata, start, size).replaceAll("\\p{Cntrl}", " ").trim();
+    }
+
+    static String slotString(byte[] metadata, int start, int size) {
         int end = start;
         while (end < start + size && metadata[end] != 0) end++;
-        return new String(metadata, start, end - start, StandardCharsets.UTF_8).replaceAll("\\p{Cntrl}", " ").trim();
+        return end == start ? "" : new String(metadata, start, end - start, StandardCharsets.UTF_8);
     }
 
     private static ByteBuffer readSlotTable(InputStream in) throws IOException {
