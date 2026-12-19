@@ -4,9 +4,15 @@
 
 ### Android bootstrap
 
-- The in-game save picker now shows thumbnails, dates, and episode names when
-  available. Open a slot's info panel to see the details Gravity Rush saved,
-  including play time, reputation, and precious gems.
+- The [in-game Save and Load lists](BUILD.md#choose-an-installed-save) show
+  slot numbers, plus thumbnails, dates, and episode names when available.
+  Tap **Info** or press controller **Y** on a focused slot to see saved details
+  such as play time, reputation, and precious gems without loading the
+  checkpoint. Info opens at the top every time.
+- After touch scrolling moves the selected slot offscreen, controller **A**
+  moves focus to a visible slot instead of choosing the hidden one. The
+  controller hint sits below the heading so it doesn't crowd the Save or
+  Load title at larger text sizes.
 
 ### PC builder
 

@@ -4,10 +4,11 @@ This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlo
 
 ## In-game save picker overlay
 
-The Android **Continue** picker shows the slot's thumbnail, timestamp, and
-episode when present. **Info** or controller **Y** opens the game's saved
-details without choosing a slot. Back returns to the same row. Recovered
-checkpoints can still load without details or a thumbnail.
+The unreleased Android Save and Load picker shows slot numbers, plus
+thumbnails, timestamps, and episode names when present. **Info** or controller
+**Y** opens the game's saved details without choosing a slot. Back returns to
+the same row. Recovered checkpoints can still load without details or a
+thumbnail.
 
 - The focused save dialog test passed for native and `sdslot.dat` metadata,
   absent metadata, cancellation, and overwrite handling. The Android input
@@ -17,8 +18,14 @@ checkpoints can still load without details or a thumbnail.
   selection, and the safe overwrite default; explicit overwrite required
   its own action. The ARM64 bootstrap built and passed the payload audit
   with unchanged guest and shader cache keys.
-- Actual game rendering under the overlay and physical controller input on
-  a handheld have not been verified.
+- After review, Android resource linking and Java compilation passed. Four
+  Android 35 Robolectric scenarios covered controller focus recovery after
+  scrolling, including when touch mode cleared focus, identical save names,
+  reopening Info during a scroll, and a narrow layout at large text size.
+  Save transfer, native dialog, input gate, and joystick rearm tests passed.
+- The review fixes were not retested on a device. Actual game rendering
+  under the overlay and physical controller input on a handheld have not
+  been verified.
 
 ## Android bootstrap 0.4.3 audio hotfix
 

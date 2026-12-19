@@ -214,6 +214,14 @@ from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
 Choose a checkpoint when prompted, then use **Continue** in game. The app backs
 up the previous save and leaves the import source untouched.
 
+### Unreleased Android save picker
+
+The in-game Save and Load lists show slot numbers and, when available, a
+thumbnail, date, and episode name. Open **Info** or press controller **Y** on a
+focused slot to inspect the checkpoint without loading it. See
+[how to choose an installed save](BUILD.md#choose-an-installed-save) for controls
+and version availability.
+
 ### Android 0.4.2
 
 - [Build game code with four compiler workers](BUILD.md#build-and-play-on-the-phone)

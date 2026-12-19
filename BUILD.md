@@ -250,12 +250,23 @@ Launcher settings. Select a checkpoint, tap **Play selected save**, then press
 **Continue** at the title screen. The selection applies once. If the game is
 already running, quit it before launching a different checkpoint.
 
-Starting with **Play** instead opens the in-game list when you press
-**Continue**. In unreleased builds, the list shows the thumbnail, date, and
-episode when available. Tap **Info** or press controller **Y** to read details
-such as play time, reputation, and precious gems without loading the checkpoint.
-Press **Back** to return to the slot list. Recovered saves may not have these
-details. Android bootstrap 0.4.2 and 0.4.3 do not have **Info** or **Y** support.
+Starting with **Play** instead opens the in-game Load list when you press
+**Continue**.
+
+In unreleased builds, the in-game Save and Load lists show the slot number
+even for named saves. Thumbnails, dates, and episode names appear when
+available.
+
+- Tap **Info** on an occupied slot or focus the slot and press controller **Y**
+  to see saved details such as play time, reputation, and precious gems.
+  **Back** returns to the same slot without loading it. Info starts at the
+  top each time you open it. Recovered saves may not have these details.
+- If touch scrolling leaves the selected slot offscreen, pressing controller
+  **A** first focuses a visible slot without choosing it. Press **A** again
+  to activate the focused control.
+
+Android bootstrap 0.4.2 and 0.4.3 do not have the **Info** panel or its **Y**
+shortcut.
 
 When the game offers a **Save** list, you can choose an empty slot or confirm
 before replacing an occupied one. A manual save can coexist with the autosave.
