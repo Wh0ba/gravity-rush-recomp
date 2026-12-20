@@ -399,13 +399,14 @@ static void SDLCALL audio_cb(void *u, Uint8 *stream, int len) {
     int frames = len / (int)(sizeof(int16_t) * (size_t)g_audio_ch);
     if (g_audio_cb) g_audio_cb(g_audio_user, (int16_t *)stream, frames); else memset(stream, 0, (size_t)len);
 }
-int plat_audio_open(int rate, int channels, PlatAudioCb cb, void *user) {
+int plat_audio_open(int rate, int channels, PlatAudioStartCb on_start, PlatAudioCb cb, void *user) {
     SDL_AudioSpec want, have;
     SDL_zero(want);
     want.freq = rate; want.format = AUDIO_S16SYS; want.channels = (Uint8)channels; want.samples = 512; want.callback = audio_cb;
     g_audio_cb = cb; g_audio_user = user; g_audio_ch = channels;
     g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (!g_audio) { fprintf(stderr, "SDL audio: %s\n", SDL_GetError()); return -1; }
+    on_start(user);
     SDL_PauseAudioDevice(g_audio, 0);
     return 0;
 }

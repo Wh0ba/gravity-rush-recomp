@@ -2,24 +2,31 @@
 
 ## Unreleased
 
-### Android bootstrap
-
-- The [in-game Save and Load lists](BUILD.md#choose-an-installed-save) show
-  slot numbers, plus thumbnails, dates, and episode names when available.
-  Tap **Info** or press controller **Y** on a focused slot to see saved details
-  such as play time, reputation, and precious gems without loading the
-  checkpoint. Info opens at the top every time.
-- After touch scrolling moves the selected slot offscreen, controller **A**
-  moves focus to a visible slot instead of choosing the hidden one. The
-  controller hint sits below the heading so it doesn't crowd the Save or
-  Load title at larger text sizes.
-
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
   accepts `--compile-jobs N` to select 1 to 8 compiler workers with a
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
+
+## [Android bootstrap 0.4.4-audio-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test) - 2026-12-19
+
+Android version code: `19`. Opt-in prerelease for
+[the crackling reports in issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
+0.4.3 remains the stable release. Install the test APK manually over 0.4.3.
+Don't uninstall or clear data. Both build cache keys match 0.4.3, so compatible
+compiled game code and shaders can be reused.
+
+- Fixed an audio queue underrun that could cause repeated crackling when
+  the device requests more samples at once than the game submits. When
+  Android reopens the audio stream on a different output, the queue adapts to
+  the new stream without discarding queued audio. Playback on the RG556
+  and AYN Thor Max is pending.
+- The [in-game Save and Load lists](BUILD.md#choose-an-installed-save) show
+  slot numbers, thumbnails, dates, and episode names when available. **Info**
+  or controller **Y** opens checkpoint details without loading the save.
+- If touch scrolling moves the selected slot offscreen, controller **A**
+  moves focus to a visible slot instead of choosing the hidden one.
 
 ## [Android bootstrap 0.4.3](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.3) - 2026-12-18
 

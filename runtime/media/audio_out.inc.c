@@ -1,7 +1,7 @@
 /* audio_out.inc.c — SceAudio: ports, volume, blocking output, software mixer -> one 48 kHz stereo platform stream.
  *
- * Each port queues whole grains (len frames). sceAudioOutOutput() copies a grain in and blocks until at most one
- * grain is still pending, i.e. the caller is paced by the audio device exactly like the real double-buffered port.
+ * Each port queues whole grains (len frames). Audio output is paced by the device, with enough queued PCM
+ * to cover its callback even when it requests more frames than a guest grain.
  * Ports with freq != 48000 are linearly resampled in the mixer. If the platform has no audio device a timer thread
  * drains the ports in real time so the game never stalls.
  */
@@ -19,6 +19,7 @@ typedef struct {
 static AoPort g_ao[AO_MAX_PORTS];
 static pthread_mutex_t g_ao_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_ao_cv = PTHREAD_COND_INITIALIZER;
+static int g_ao_max_pull;             /* largest callback for the current stream, under g_ao_lock */
 static int g_ao_started, g_ao_dev_ok;
 static float g_ao_master = 1.0f;
 static void (*g_ao_test_sink)(const int16_t *pcm, int frames);   /* test hook */
@@ -26,12 +27,20 @@ static void (*g_ao_test_sink)(const int16_t *pcm, int frames);   /* test hook */
 void media_audio_set_master_volume(float v) { g_ao_master = v < 0 ? 0 : v > 2 ? 2 : v; }
 void media_audio_set_test_sink(void (*fn)(const int16_t *, int)) { g_ao_test_sink = fn; }
 
+static void ao_stream_start(void *user) {
+    (void)user;
+    pthread_mutex_lock(&g_ao_lock);
+    g_ao_max_pull = 0;
+    pthread_mutex_unlock(&g_ao_lock);
+}
+
 static void ao_mix(void *user, int16_t *out, int frames) {
     (void)user;
     static int32_t *acc; static int acc_cap;
     if (frames > acc_cap) { acc = (int32_t *)realloc(acc, (size_t)frames * 2 * sizeof(int32_t)); acc_cap = frames; }
     memset(acc, 0, (size_t)frames * 2 * sizeof(int32_t));
     pthread_mutex_lock(&g_ao_lock);
+    if (frames > g_ao_max_pull) g_ao_max_pull = frames;
     for (int p = 0; p < AO_MAX_PORTS; p++) {
         AoPort *pt = &g_ao[p];
         if (!pt->used || pt->count == 0) continue;
@@ -78,7 +87,7 @@ static void *ao_timer_thread(void *arg) {
 static void ao_ensure_started(void) {
     if (g_ao_started) return;
     g_ao_started = 1;
-    if (plat_audio_open(AO_RATE, 2, ao_mix, NULL) == 0) { g_ao_dev_ok = 1; MLOGI("audio: platform stream open (48000 Hz stereo)"); }
+    if (plat_audio_open(AO_RATE, 2, ao_stream_start, ao_mix, NULL) == 0) { g_ao_dev_ok = 1; MLOGI("audio: platform stream open (48000 Hz stereo)"); }
     else {
         MLOGW("audio: no platform audio device - using a silent real-time drain");
         pthread_t th; if (pthread_create(&th, NULL, ao_timer_thread, NULL) == 0) pthread_detach(th);
@@ -90,6 +99,28 @@ static int ao_alloc_ring(AoPort *p) {
     p->ring = (int16_t *)calloc((size_t)p->cap * 2, sizeof(int16_t));
     p->r = p->count = 0; p->frac = 0;
     return p->ring ? 0 : -1;
+}
+
+static int ao_pending_limit(AoPort *p) {
+    int pull = g_ao_max_pull;
+    if (p->freq != AO_RATE && pull > 0)
+        pull = (int)(((int64_t)pull * p->freq + AO_RATE - 1) / AO_RATE) + 1;  /* interpolation lookahead */
+    if (pull <= p->len) return p->len;
+
+    /* Grow only on the producer, preserving any PCM already queued. */
+    int cap = pull + p->len;
+    if (cap > p->cap) {
+        int16_t *ring = (int16_t *)malloc((size_t)cap * 2 * sizeof(*ring));
+        if (!ring) return p->cap - p->len;
+        int first = p->count < p->cap - p->r ? p->count : p->cap - p->r;
+        memcpy(ring, p->ring + 2 * p->r, (size_t)first * 2 * sizeof(*ring));
+        memcpy(ring + 2 * first, p->ring, (size_t)(p->count - first) * 2 * sizeof(*ring));
+        free(p->ring);
+        p->ring = ring;
+        p->cap = cap;
+        p->r = 0;
+    }
+    return pull;
 }
 
 static void ao_OpenPort(GuestCtx *c) {
@@ -145,7 +176,7 @@ static void ao_Output(GuestCtx *c) {
         ao_wait_locked(p, 0, 1000);
         int rest = p->count; pthread_mutex_unlock(&g_ao_lock); RET(rest); return;
     }
-    ao_wait_locked(p, p->len, 500);              /* allow one pending grain, block while two are queued */
+    ao_wait_locked(p, ao_pending_limit(p), 500);
     if (!p->used) { pthread_mutex_unlock(&g_ao_lock); RET(0x80260001); return; }
     const int16_t *src = (const int16_t *)G2H(buf);
     int n = p->len;

@@ -2,9 +2,30 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Android bootstrap 0.4.4-audio-test
+
+The [opt-in prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test)
+targets [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
+The RG556 log reports a 480-frame output burst while the game submits
+256-frame audio blocks at 48 kHz. The mixer now keeps enough PCM queued
+for the device callback and relearns its size when Android replaces the stream.
+
+- Standalone playback with 480-frame pulls and 256-frame submissions
+  produced all 51,200 expected stereo frames in order. A simulated
+  1,024 → 256 → 1,024-frame stream change adjusted the queue in both
+  directions and preserved queued PCM.
+- The signed ARM64 APK passed the payload and 16 KB alignment checks,
+  matches the 0.4.3 signer, and carries identical game and shader cache keys.
+- A Retroid Pocket 6 installed the APK over 0.4.3 and reached the title
+  screen at the selected 60 fps setting using its existing cache. Android
+  showed an active 48 kHz stereo track with zero output underruns at inspection.
+  That doesn't measure glitches inside the game's mixer.
+- Audible crackling on the RG556 and AYN Thor Max, a physical output switch,
+  and first Play with an empty cache remain unverified.
+
 ## In-game save picker overlay
 
-The unreleased Android Save and Load picker shows slot numbers, plus
+The Android Save and Load picker in 0.4.4-audio-test shows slot numbers, plus
 thumbnails, timestamps, and episode names when present. **Info** or controller
 **Y** opens the game's saved details without choosing a slot. Back returns to
 the same row. Recovered checkpoints can still load without details or a

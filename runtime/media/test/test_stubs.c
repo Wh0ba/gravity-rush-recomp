@@ -35,9 +35,10 @@ static void *audio_thread(void *a) {
     }
     return NULL;
 }
-int plat_audio_open(int rate, int channels, PlatAudioCb cb, void *user) {
+int plat_audio_open(int rate, int channels, PlatAudioStartCb on_start, PlatAudioCb cb, void *user) {
     (void)rate; (void)channels; g_cb = cb; g_user = user;
     const char *w = getenv("TEST_WAV"); if (w) { g_wav = fopen(w, "wb"); uint8_t hdr[44] = {0}; fwrite(hdr, 1, 44, g_wav); }
+    on_start(user);
     pthread_t t; pthread_create(&t, NULL, audio_thread, NULL); pthread_detach(t); return 0;
 }
 void plat_audio_close(void) {

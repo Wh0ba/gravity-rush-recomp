@@ -11,7 +11,9 @@
   * Touch: PlatTouch ids must stay stable while a finger is down; taps shorter than a frame must be queued by the platform
     (swipes for dodge are read via sceTouchPeek once per frame).
   * has_motion=0 -> motion reports a device lying flat, no rotation.
-- plat_audio_open(48000, 2, cb, user): called once at the first sceAudioOutOpenPort. If it fails a silent real-time drain is used.
+- plat_audio_open(48000, 2, on_start, cb, user): called once at the first sceAudioOutOpenPort. Call `on_start` before
+  callbacks from each newly opened stream, including route changes that reopen the device. If opening fails at boot,
+  a silent real-time drain is used.
 - Core services used: rt_log, rt_time_us, io_translate, io_app_root (core/io.c), psarc_* (core/psarc.c).
 - Env knobs: GR_REAR_REGIONS="x0,y0,x1,y1;..." (normalised screen rects acting as rear touch), GR_GYRO_SENS, GR_GYRO_INVERT,
   GR_ACCEL_SIGN, GR_GYRO_UNIT, GR_MOTION_QUAT_MODE, GR_VDEC_NV21, GR_PSARC. Setters in runtime/input/input.h for the Android UI.

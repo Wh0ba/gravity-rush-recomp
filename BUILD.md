@@ -90,6 +90,14 @@ manually, use **App & help → Check for updates** (**App → Check for updates*
 on 0.3.9). If an update is available, use **Update to …**. The launcher
 ignores drafts and prereleases.
 
+For the crackling reported in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12),
+download [0.4.4-audio-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test)
+and install it manually over 0.4.3. Keep your game files and saves in place.
+The test APK reuses compatible 0.4.3 game and shader caches. Try the same scene
+with the same driver, frame rate, and audio output before changing settings.
+The test APK has version code `19`; Android won't install the older stable
+APK over it. A later stable update needs version code `20` or higher.
+
 Choose **Download**, then **Install update**. The app checks the download size
 and SHA-256, package name, version, and signing certificate before handing it to
 Android. If Android asks you to allow installs from Gravity Rush, enable the
@@ -253,7 +261,7 @@ already running, quit it before launching a different checkpoint.
 Starting with **Play** instead opens the in-game Load list when you press
 **Continue**.
 
-In unreleased builds, the in-game Save and Load lists show the slot number
+In 0.4.4-audio-test, the in-game Save and Load lists show the slot number
 even for named saves. Thumbnails, dates, and episode names appear when
 available.
 
@@ -637,6 +645,11 @@ version name and code for the intended release, the ARM64 ABI, and the
 expected signing certificate.
 Compare `assets/game-build-keys.json` against the prior release before promising
 cache reuse. Verify a SHA-256 checksum after copying the final APK.
+
+The 0.4.4-audio-test source bundle includes `audio-test.init.gradle` at its
+root. Add `--init-script /absolute/path/to/audio-test.init.gradle` to the
+Gradle command above to set the prerelease version. Use the same staged
+kit as 0.4.3 to reproduce its cache compatibility.
 
 Building a release APK does not publish a GitHub release or install an update.
 Public distribution still requires the corresponding source and notices below.

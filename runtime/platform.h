@@ -83,9 +83,12 @@ int plat_savedata_poll(uint64_t request, int *overwrite_confirmed);
 void plat_savedata_close(uint64_t request);
 
 /* ---- audio ---- */
-/* Open one output stream (stereo s16). cb is called on the audio thread to fill `frames` frames. */
+/* Open one output stream (stereo s16). Call on_start before audio callbacks from
+ * each new device stream, including replacements, after the previous stream is closed.
+ * cb runs on the audio thread and fills `frames` frames. */
+typedef void (*PlatAudioStartCb)(void *user);
 typedef void (*PlatAudioCb)(void *user, int16_t *out, int frames);
-int  plat_audio_open(int rate, int channels, PlatAudioCb cb, void *user);   /* 0 = ok */
+int  plat_audio_open(int rate, int channels, PlatAudioStartCb on_start, PlatAudioCb cb, void *user);   /* 0 = ok */
 void plat_audio_close(void);
 
 /* ---- lifecycle ---- */

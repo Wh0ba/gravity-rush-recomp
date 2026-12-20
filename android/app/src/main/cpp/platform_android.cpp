@@ -1933,6 +1933,7 @@ void gr_platform_get_snapshot(GrSensorSnapshot *out) {
 
 /* ---- audio (AAudio, 16-bit stereo, low-latency shared stream) ---- */
 static AAudioStream *g_astream = nullptr;
+static PlatAudioStartCb g_aon_start = nullptr;
 static PlatAudioCb g_acb = nullptr;
 static void *g_auser = nullptr;
 static int g_arate = 48000, g_ach = 2;
@@ -1976,6 +1977,7 @@ static int audio_start_stream() {
     }
     int32_t burst = AAudioStream_getFramesPerBurst(s);
     AAudioStream_setBufferSizeInFrames(s, burst * 2);
+    g_aon_start(g_auser);
     r = AAudioStream_requestStart(s);
     if (r != AAUDIO_OK) {
         gr_log(GR_LOG_ERROR, "AAudio requestStart failed: %s", AAudio_convertResultToText(r));
@@ -1988,8 +1990,8 @@ static int audio_start_stream() {
     return 0;
 }
 
-int plat_audio_open(int rate, int channels, PlatAudioCb cb, void *user) {
-    g_acb = cb; g_auser = user; g_arate = rate; g_ach = channels;
+int plat_audio_open(int rate, int channels, PlatAudioStartCb on_start, PlatAudioCb cb, void *user) {
+    g_aon_start = on_start; g_acb = cb; g_auser = user; g_arate = rate; g_ach = channels;
     g_audio_open = 1;
     if (audio_start_stream() != 0) { g_audio_open = 0; return -1; }
     return 0;
