@@ -90,13 +90,10 @@ manually, use **App & help → Check for updates** (**App → Check for updates*
 on 0.3.9). If an update is available, use **Update to …**. The launcher
 ignores drafts and prereleases.
 
-For the crackling reported in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12),
-download [0.4.4-audio-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test)
-and install it manually over 0.4.3. Keep your game files and saves in place.
-The test APK reuses compatible 0.4.3 game and shader caches. Try the same scene
-with the same driver, frame rate, and audio output before changing settings.
-The test APK has version code `19`; Android won't install the older stable
-APK over it. A later stable update needs version code `20` or higher.
+If you installed `0.4.4-audio-test`, download the
+[stable 0.4.4 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
+and install it manually over the test build. Don't uninstall or clear data.
+0.4.4 reuses compatible game and shader caches from 0.4.3 and the test build.
 
 Choose **Download**, then **Install update**. The app checks the download size
 and SHA-256, package name, version, and signing certificate before handing it to
@@ -261,7 +258,7 @@ already running, quit it before launching a different checkpoint.
 Starting with **Play** instead opens the in-game Load list when you press
 **Continue**.
 
-In 0.4.4-audio-test, the in-game Save and Load lists show the slot number
+In 0.4.4, the in-game Save and Load lists show the slot number
 even for named saves. Thumbnails, dates, and episode names appear when
 available.
 

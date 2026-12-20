@@ -9,7 +9,7 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-## Android bootstrap 0.4.4
+## [Android bootstrap 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4) - 2026-12-20
 
 Android version code: `20`.
 

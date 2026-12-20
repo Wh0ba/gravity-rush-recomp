@@ -2,6 +2,22 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Android bootstrap 0.4.4
+
+- The signed [stable APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
+  passed the payload and 16 KB alignment checks. It matches the 0.4.3
+  signer, and both cache keys match 0.4.3 and the audio test build.
+- The Retroid Pocket 6 installed 0.4.4 over the audio test build without
+  clearing data. It started the game with the existing cache and logged
+  the selected 60 fps mode and Turnip driver.
+- In a fresh Android profile on the Retroid, the build with four workers
+  compiled game code, translated all 617 shaders, and reached **Ready to
+  play**. First Play reached **Tap the Apple** at the selected 30 fps
+  setting on the Qualcomm system driver.
+- An Android 35 emulator with ARM64 app support installed 0.4.4 directly
+  over 0.4.3 and opened the launcher. Android kept the same package UID and
+  first-install timestamp. Gameplay was not run on the emulator.
+
 ## Android bootstrap 0.4.4-audio-test
 
 The [opt-in prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test)

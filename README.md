@@ -92,13 +92,12 @@ save APIs. It does not emulate the Vita CPU while you play.
 
 ## Status
 
-- [Android 0.4.3](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.3)
-  is the stable APK. Install updates over the existing app; don't uninstall
-  or clear data.
-- Hearing repeated audio crackling? Try the opt-in
-  [0.4.4-audio-test prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test)
-  and report results in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
-  The launcher won't offer the prerelease automatically.
+- [Android 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
+  is the stable APK. It fixes the repeated crackling reported in
+  [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
+  The RG556 reporter still hit a loading crash with the system driver and
+  used MaliSX2 0.7.1 instead. Install updates over the existing app without
+  uninstalling or clearing data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The [experimental Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has reached gameplay in an unpublished local build. See the [macOS test results](PROGRESS.md#macos-bootstrap-010) for what was tested.
 - The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).
@@ -217,7 +216,7 @@ from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
 Choose a checkpoint when prompted, then use **Continue** in game. The app backs
 up the previous save and leaves the import source untouched.
 
-### Android save picker in 0.4.4-audio-test
+### Android save picker in 0.4.4
 
 The in-game Save and Load lists show slot numbers and, when available, a
 thumbnail, date, and episode name. Open **Info** or press controller **Y** on a
