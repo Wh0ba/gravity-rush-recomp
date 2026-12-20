@@ -38,9 +38,9 @@ Android version code: `18`.
   [issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11) for
   the other device reports.
 
-Install over 0.4.2 or the audio-test APK. Do not uninstall or clear app data.
-Both build cache keys match 0.4.2, so compatible compiled game code and
-shaders can be reused.
+0.4.3 can update 0.4.2 or `0.4.2-audio-test` (version code `17`), not the later
+`0.4.4-audio-test` (version code `19`). Both build cache keys match 0.4.2,
+so compatible compiled game code and shaders can be reused.
 
 ## [Android bootstrap 0.4.2](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.2) - 2026-12-17
 

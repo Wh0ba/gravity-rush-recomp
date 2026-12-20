@@ -90,11 +90,6 @@ manually, use **App & help → Check for updates** (**App → Check for updates*
 on 0.3.9). If an update is available, use **Update to …**. The launcher
 ignores drafts and prereleases.
 
-If you installed `0.4.4-audio-test`, download the
-[stable 0.4.4 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
-and install it manually over the test build. Don't uninstall or clear data.
-0.4.4 reuses compatible game and shader caches from 0.4.3 and the test build.
-
 Choose **Download**, then **Install update**. The app checks the download size
 and SHA-256, package name, version, and signing certificate before handing it to
 Android. If Android asks you to allow installs from Gravity Rush, enable the
@@ -109,6 +104,11 @@ installer, download the signed APK from Releases and open it manually.
 Install over the existing app with the same signing certificate to keep your
 game files, saves, settings, and imported drivers. Don't uninstall or clear
 app data.
+
+The launcher on `0.4.4-audio-test` won't offer the stable update. Download the
+[stable 0.4.4 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
+and install it manually over the test build. 0.4.4 reuses compatible game
+and shader caches from both 0.4.3 and the test build.
 
 Starting with **0.4.1**, if an installed build is missing or incompatible,
 the launcher opens **Prepare game** even if **Go straight to the game** is on.
@@ -352,7 +352,8 @@ installed app data.
 | First launch is taking a long time | The first on-device build can take several minutes. Keep the launcher open while it builds. If it reports an error, save the error text rather than clearing data. |
 | Compiled build ZIP rejected | Use a compatible export or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
 | Stutter, low frame rate, or flicker | Try **30 fps**, **1× internal resolution**, and **System driver** with the overlay off. Change one setting at a time when comparing runs. |
-| Black screen or crash | If you're using a custom driver, switch back to **System driver** and retry at **30 fps, 1×**. If a Pixel 7 still fails on System, [try MaliSX2](#try-malisx2-on-pixel-7). If the game was building rather than running, save the exact error. |
+| Repeated audio crackling | [Update to 0.4.4](#update-in-place). If it still happens, use **Share Log** and report the device, audio output, and scene in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12). |
+| Black screen or crash | If you're using a custom driver, switch back to **System driver** and retry at **30 fps, 1×**. If a Pixel 7 still fails on System, [try MaliSX2](#try-malisx2-on-pixel-7). An [RG556 reporter](https://github.com/notquite28/gravity-rush-recomp/issues/12#issuecomment-7884790272) got past a system-driver loading crash with MaliSX2 0.7.1. If the game was building rather than running, save the exact error. |
 | In-game menu is missing | See [how to open the menu on your version](#open-the-in-game-menu). If on-screen controls are hidden, use **Back**. |
 | Game text is in the wrong language | Starting with **0.4.1**, open **App & help → Game language**, choose a language, and relaunch the game. **Device language** follows Android's primary language and falls back to US English if unsupported. Leave the imported `args.txt` unchanged. An advanced `GR_LANG` override in `gr_env.txt` takes precedence over the launcher. |
 | Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |
@@ -643,10 +644,10 @@ expected signing certificate.
 Compare `assets/game-build-keys.json` against the prior release before promising
 cache reuse. Verify a SHA-256 checksum after copying the final APK.
 
-The 0.4.4-audio-test source bundle includes `audio-test.init.gradle` at its
-root. Add `--init-script /absolute/path/to/audio-test.init.gradle` to the
-Gradle command above to set the prerelease version. Use the same staged
-kit as 0.4.3 to reproduce its cache compatibility.
+The archived `0.4.4-audio-test` source bundle includes `audio-test.init.gradle`.
+Use `--init-script /absolute/path/to/audio-test.init.gradle` only when
+reproducing that prerelease from its own source bundle. The stable 0.4.4
+source sets the version directly; build it without the init script.
 
 Building a release APK does not publish a GitHub release or install an update.
 Public distribution still requires the corresponding source and notices below.

@@ -22,11 +22,10 @@ from your own PS Vita copy of *Gravity Rush*, PCSA00011 version 01.01.
 
 ### Phone only: build on the device
 
-1. Open the [latest release](https://github.com/notquite28/gravity-rush-recomp/releases/latest)
-   and download `gravity-rush-bootstrap-arm64.apk` from **Assets**. If the
-   latest release is for another platform, choose the newest **Android bootstrap**
-   from the [releases list](https://github.com/notquite28/gravity-rush-recomp/releases).
-   Install over the existing bootstrap to keep your saves and data.
+1. Open the [stable Android release listed below](#status) and download
+   `gravity-rush-bootstrap-arm64.apk` from **Assets**. If you already have
+   the bootstrap installed, [update in place](BUILD.md#update-in-place) to
+   keep your saves and data.
 2. Open the app. If asked to import game files, choose **Decrypted game ZIP**
    for a [decrypted dump](BUILD.md#import-a-decrypted-zip-no-keys). If you have a
    `.pkg` and its matching `work.bin` or `.rif`, choose **PKG + license** and
