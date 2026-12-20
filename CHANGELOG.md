@@ -9,19 +9,20 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-## [Android bootstrap 0.4.4-audio-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test) - 2026-12-20
+## Android bootstrap 0.4.4
 
-Android version code: `19`. Opt-in prerelease for
-[the crackling reports in issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
-0.4.3 remains the stable release. Install the test APK manually over 0.4.3.
-Don't uninstall or clear data. Both build cache keys match 0.4.3, so compatible
-compiled game code and shaders can be reused.
+Android version code: `20`.
 
-- Fixed an audio queue underrun that could cause repeated crackling when
-  the device requests more samples at once than the game submits. When
-  Android reopens the audio stream on a different output, the queue adapts to
-  the new stream without discarding queued audio. Playback on the RG556
-  and AYN Thor Max is pending.
+Install over 0.4.3. If you installed
+[0.4.4-audio-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4-audio-test),
+download and install the stable APK manually. Don't uninstall or clear data.
+
+- Fixed an audio underrun that could cause repeated crackling. The
+  [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12)
+  reporters confirmed clean speaker playback with the test build on the
+  AYN Thor Max and on the Anbernic RG556 with MaliSX2 0.7.1. The RG556
+  reporter also hit a loading crash with the system driver; this release
+  does not claim to fix that crash.
 - The [in-game Save and Load lists](BUILD.md#choose-an-installed-save) show
   slot numbers, thumbnails, dates, and episode names when available. **Info**
   or controller **Y** opens checkpoint details without loading the save.

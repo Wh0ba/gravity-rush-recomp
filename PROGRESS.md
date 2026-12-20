@@ -20,8 +20,12 @@ for the device callback and relearns its size when Android replaces the stream.
   screen at the selected 60 fps setting using its existing cache. Android
   showed an active 48 kHz stereo track with zero output underruns at inspection.
   That doesn't measure glitches inside the game's mixer.
-- Audible crackling on the RG556 and AYN Thor Max, a physical output switch,
-  and first Play with an empty cache remain unverified.
+- The [AYN Thor Max reporter](https://github.com/notquite28/gravity-rush-recomp/issues/12#issuecomment-7893455893)
+  confirmed clean playback through the built-in speakers at the same settings.
+  The [RG556 reporter](https://github.com/notquite28/gravity-rush-recomp/issues/12#issuecomment-7884790272)
+  confirmed the crackling was gone with MaliSX2 0.7.1 but reported a loading
+  crash with the system driver.
+- A physical audio output switch and first Play with an empty cache were not tested on the prerelease.
 
 ## In-game save picker overlay
 
