@@ -72,6 +72,7 @@ public class LauncherActivity extends Activity {
     private static final String P_SETUP_COMPLETE = "setup_complete";
     static final String P_SKIP = "skip_launcher";
     private static final String P_SKIP_STARTUP_SPLASHES = "skip_startup_splashes";
+    private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -754,6 +755,9 @@ public class LauncherActivity extends Activity {
             driverStatus = label("", 14, fg);
             display.addView(driverStatus);
             addDriverSection(display);
+            display.addView(toggle("Turnip flicker workaround", P_TURNIP_FLUSH_ALL, false));
+            hint(display, "Use only if textures flicker with a custom Turnip driver. It can lower FPS. "
+                    + "Relaunch the game after changing it.");
         }
 
         // --- controls
@@ -1490,7 +1494,7 @@ public class LauncherActivity extends Activity {
                 .show();
     }
 
-    private void writeSettingsFile() {
+    private void writeSettingsFile(boolean customDriver) {
         File dir = getExternalFilesDir(null);
         if (dir == null) {
             return;
@@ -1512,6 +1516,9 @@ public class LauncherActivity extends Activity {
             sb.append("GR_LANG=").append(language.vitaId).append('\n');
         }
         sb.append("GR_SKIP_STARTUP_SPLASHES=").append(prefs.getBoolean(P_SKIP_STARTUP_SPLASHES, false) ? 1 : 0).append('\n');
+        if (customDriver && prefs.getBoolean(P_TURNIP_FLUSH_ALL, false)) {
+            sb.append("TU_DEBUG=flushall\n");
+        }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
         }
@@ -2346,7 +2353,6 @@ public class LauncherActivity extends Activity {
             showSetup(false);
             return;
         }
-        writeSettingsFile();
         if (fromSetup) {
             prefs.edit().putBoolean(P_SETUP_COMPLETE, true).remove("setup_step").apply();
             buildUi();
@@ -2364,12 +2370,11 @@ public class LauncherActivity extends Activity {
         if (BuildConfig.GR_MALI_DIAGNOSTIC) {
             i.putExtra(MainActivity.EXTRA_PERFORMANCE_CAPTURE, PerformanceCapture.read(prefs).id);
         }
-        if (GpuDrivers.supportsCustomDrivers(this)) {
-            GpuDrivers.Driver driver = selectedDriver();
-            if (driver != null) {
-                i.putExtra(MainActivity.EXTRA_GPU_DRIVER_ID, driver.id);
-            }
+        GpuDrivers.Driver driver = GpuDrivers.supportsCustomDrivers(this) ? selectedDriver() : null;
+        if (driver != null) {
+            i.putExtra(MainActivity.EXTRA_GPU_DRIVER_ID, driver.id);
         }
+        writeSettingsFile(driver != null);
         startActivity(i);
     }
 

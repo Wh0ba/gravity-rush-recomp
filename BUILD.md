@@ -352,12 +352,26 @@ installed app data.
 | First launch is taking a long time | The first on-device build can take several minutes. Keep the launcher open while it builds. If it reports an error, save the error text rather than clearing data. |
 | Compiled build ZIP rejected | Use a compatible export or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
 | Stutter, low frame rate, or flicker | Try **30 fps**, **1× internal resolution**, and **System driver** with the overlay off. Change one setting at a time when comparing runs. |
+| Textures flicker with Turnip | [Try the Turnip flicker workaround](#try-the-turnip-flicker-workaround). |
 | Repeated audio crackling | [Update to 0.4.4](#update-in-place). If it still happens, use **Share Log** and report the device, audio output, and scene in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12). |
 | Black screen or crash | If you're using a custom driver, switch back to **System driver** and retry at **30 fps, 1×**. If a Pixel 7 still fails on System, [try MaliSX2](#try-malisx2-on-pixel-7). An [RG556 reporter](https://github.com/notquite28/gravity-rush-recomp/issues/12#issuecomment-7884790272) got past a system-driver loading crash with MaliSX2 0.7.1. If the game was building rather than running, save the exact error. |
 | In-game menu is missing | See [how to open the menu on your version](#open-the-in-game-menu). If on-screen controls are hidden, use **Back**. |
 | Game text is in the wrong language | Starting with **0.4.1**, open **App & help → Game language**, choose a language, and relaunch the game. **Device language** follows Android's primary language and falls back to US English if unsupported. Leave the imported `args.txt` unchanged. An advanced `GR_LANG` override in `gr_env.txt` takes precedence over the launcher. |
 | Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |
 | Can't find a shared log or CSV | **0.4.0 and later** save a copy in **Downloads → Gravity Rush Diagnostics** when you choose to share it. **Off** and **Minimal** don't record a CSV in the regular build. On **0.3.9**, sharing hands the file to another app without saving a Downloads copy. |
+
+### Try the Turnip flicker workaround
+
+If textures flicker with a custom Turnip driver, open **Graphics → Advanced
+display options → GPU driver** and turn on **Turnip flicker workaround**.
+Exit and relaunch the game after changing it. Leave it off unless you see
+flicker: it can reduce frame rate and does not fix the underlying issue.
+
+To compare, replay the same scene with the same driver, internal resolution,
+and frame rate setting, once with the switch off and once with it on. If
+you previously set `TU_DEBUG` in `gr_env.txt`, remove that line before
+comparing: it overrides the switch. Report the device, driver version, and
+whether flicker or frame rate changed in [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
 
 ### Test dual-source framebuffer blending
 

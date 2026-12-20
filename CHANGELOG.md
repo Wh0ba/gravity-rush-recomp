@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Android bootstrap
+
+- **Graphics → Advanced display options → GPU driver** has an opt-in
+  **Turnip flicker workaround** for [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
+  Use it only if textures flicker with a custom Turnip driver. It can lower
+  frame rate and takes effect on the next game launch.
+
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
