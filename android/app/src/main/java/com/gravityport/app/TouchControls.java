@@ -11,6 +11,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.AtomicFile;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -18,6 +20,10 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.PopupWindow;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,6 +63,37 @@ final class TouchControls {
 
     boolean isShown() {
         return shown;
+    }
+
+    // Launcher and game run in separate processes. Read from disk on each launch.
+    private static AtomicFile visibilityFile(Context context) {
+        return new AtomicFile(new File(context.getFilesDir(), "touch_visibility"));
+    }
+
+    static Boolean rememberedVisibility(Context context) {
+        try (FileInputStream in = visibilityFile(context).openRead()) {
+            int value = in.read();
+            return value == 0 ? Boolean.FALSE : value == 1 ? Boolean.TRUE : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    static void rememberVisibility(Context context, Boolean visible) {
+        AtomicFile file = visibilityFile(context);
+        if (visible == null) {
+            file.delete();
+            return;
+        }
+        FileOutputStream out = null;
+        try {
+            out = file.startWrite();
+            out.write(visible ? 1 : 0);
+            file.finishWrite(out);
+        } catch (IOException e) {
+            if (out != null) file.failWrite(out);
+            Log.w("GravityPort", "Could not save touch control visibility", e);
+        }
     }
 
     /** true if a physical gamepad / joystick is connected */

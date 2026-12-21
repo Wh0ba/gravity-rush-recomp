@@ -207,13 +207,10 @@ public class MainActivity extends NativeActivity {
 
     // ---- on-screen touch controls (setting: LauncherActivity.P_TOUCH) ----
     private TouchControls touchControls;
+    private static final String SAVED_TOUCH_VISIBLE = "touch_visible";
     private Boolean touchVisibilityOverride;
     private boolean rememberTouchVisibility;
     private android.hardware.input.InputManager.InputDeviceListener padListener;
-
-    private android.content.SharedPreferences touchVisibilityPrefs() {
-        return getSharedPreferences(LauncherActivity.TOUCH_VISIBILITY_PREFS, MODE_PRIVATE);
-    }
 
     private boolean wantTouchControls() {
         if (touchVisibilityOverride != null) return touchVisibilityOverride;
@@ -224,7 +221,7 @@ public class MainActivity extends NativeActivity {
     private void toggleTouchVisibility() {
         touchVisibilityOverride = !wantTouchControls();
         if (rememberTouchVisibility) {
-            touchVisibilityPrefs().edit().putBoolean(LauncherActivity.TOUCH_VISIBLE, touchVisibilityOverride).apply();
+            TouchControls.rememberVisibility(this, touchVisibilityOverride);
         }
         updateTouchControls();
     }
@@ -285,11 +282,11 @@ public class MainActivity extends NativeActivity {
         rememberTouchVisibility = getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE)
                 .getBoolean(LauncherActivity.P_REMEMBER_TOUCH_VISIBILITY, false);
         if (savedInstanceState != null) {
-            if (savedInstanceState.containsKey(LauncherActivity.TOUCH_VISIBLE)) {
-                touchVisibilityOverride = savedInstanceState.getBoolean(LauncherActivity.TOUCH_VISIBLE);
+            if (savedInstanceState.containsKey(SAVED_TOUCH_VISIBLE)) {
+                touchVisibilityOverride = savedInstanceState.getBoolean(SAVED_TOUCH_VISIBLE);
             }
-        } else if (rememberTouchVisibility && touchVisibilityPrefs().contains(LauncherActivity.TOUCH_VISIBLE)) {
-            touchVisibilityOverride = touchVisibilityPrefs().getBoolean(LauncherActivity.TOUCH_VISIBLE, false);
+        } else if (rememberTouchVisibility) {
+            touchVisibilityOverride = TouchControls.rememberedVisibility(this);
         }
         diagnosticRunId = UUID.randomUUID().toString();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -445,7 +442,7 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        if (touchVisibilityOverride != null) state.putBoolean(LauncherActivity.TOUCH_VISIBLE, touchVisibilityOverride);
+        if (touchVisibilityOverride != null) state.putBoolean(SAVED_TOUCH_VISIBLE, touchVisibilityOverride);
     }
 
     @Override
@@ -952,7 +949,7 @@ public class MainActivity extends NativeActivity {
         String next = m.equals("auto") ? "on" : (m.equals("on") ? "off" : "auto");
         getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putString(LauncherActivity.P_TOUCH, next).apply();
         touchVisibilityOverride = null;
-        touchVisibilityPrefs().edit().remove(LauncherActivity.TOUCH_VISIBLE).apply();
+        TouchControls.rememberVisibility(this, null);
         updateTouchControls();
         Toast.makeText(this, "Touch controls: " + next, Toast.LENGTH_SHORT).show();
     }
