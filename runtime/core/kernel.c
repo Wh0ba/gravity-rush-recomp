@@ -131,7 +131,7 @@ int32_t kthread_create(const char *name, uint32_t entry, int prio, uint32_t stac
     t->entry = entry; t->init_prio = t->prio = (uint32_t)prio; t->attr = attr; t->affinity = affinity;
     if (stack < 0x1000) stack = 0x1000;
     t->stack_size = (stack + 0xfff) & ~0xfffu;
-    t->stack_base = mem_region_alloc(0, t->stack_size, 0x1000);
+    t->stack_base = mem_region_alloc(0, t->stack_size, 0x1000, MEM_THREAD_STACK);
     if (!t->stack_base) { free(t); return (int32_t)SCE_KERNEL_ERROR_NO_MEMORY; }
     t->tls_block = kthread_alloc_tls();
     pthread_cond_init(&t->cv, NULL);
@@ -385,12 +385,27 @@ static void k_AllocMemBlock(GuestCtx *c) {
         uint32_t attr = R32(c, ARG(3) + 4);
         if (attr & 4) { uint32_t al = R32(c, ARG(3) + 8); if (al > align) align = al; }
     }
+    const char *name = G2HS(ARG(0)) ? G2HS(ARG(0)) : "";
     MemBlock *b = (MemBlock *)calloc(1, sizeof *b);
-    b->base = mem_region_alloc(region, size, align);
-    if (!b->base) { free(b); RET(SCE_KERNEL_ERROR_NO_MEMORY); return; }
+    if (b) b->base = mem_region_alloc(region, size, align, MEM_BLOCK);
+    if (!b || !b->base) {
+        RT_LOGE("MEM AllocMemBlock failed: name='%s' type=%08x size=%u align=%u guest_lr=%08x",
+                name, type, size, align, c->r[14]);
+        free(b);
+        RET(SCE_KERNEL_ERROR_NO_MEMORY);
+        return;
+    }
     b->size = size; b->type = type; b->region = region;
-    snprintf(b->name, sizeof b->name, "%s", G2HS(ARG(0)) ? G2HS(ARG(0)) : "");
+    snprintf(b->name, sizeof b->name, "%s", name);
     int32_t uid = rt_uid_alloc(b, UID_MEMBLOCK);
+    if (uid < 0) {
+        RT_LOGE("MEM AllocMemBlock UID allocation failed: name='%s' type=%08x size=%u guest_lr=%08x",
+                name, type, size, c->r[14]);
+        mem_region_free(b->base);
+        free(b);
+        RET(uid);
+        return;
+    }
     RT_LOGI("AllocMemBlock '%s' type %08x size %x -> %08x uid %08x", b->name, type, size, b->base, (unsigned)uid);
     RET(uid);
 }
@@ -470,10 +485,15 @@ static void *watchdog_main(void *arg) {
     int interval = e ? atoi(e) : 30;
     char trig[1200]; snprintf(trig, sizeof trig, "%s/dump_threads", io_data_root());
     uint64_t last = rt_time_us();
+    uint64_t next_memory = last + 60000000u;
     while (!g_process_exit) {
         host_sleep_us(500000);
         FILE *f = fopen(trig, "r");
         if (f) { fclose(f); remove(trig); kthread_dump_all("on demand"); }
+        if (rt_time_us() >= next_memory) {
+            mem_log_stats();
+            next_memory = rt_time_us() + 60000000u;
+        }
         if (interval > 0 && rt_time_us() - last >= (uint64_t)interval * 1000000u) { last = rt_time_us(); kthread_dump_all("periodic"); }
     }
     return NULL;
