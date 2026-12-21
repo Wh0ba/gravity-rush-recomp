@@ -43,7 +43,7 @@ import java.util.function.IntConsumer;
  * Layout (landscape, H = screen height): left stick bottom-left, face buttons bottom-right, camera (right) stick left of
  * them, L2/L1 and R2/R1 stacked on the screen edges below the top row (top row stays free for the FPS counter and the
  * Share Log / Recenter buttons), Select/Start small at the bottom centre, a "Cam" button (R3 = camera reset) above the right
- * stick. The screen centre is never covered. Sizes scale with the screen height and are at least 44 dp.
+ * stick. The default layout leaves the screen centre open. Sizes scale with the screen height.
  */
 final class TouchControls {
     /** Button ids understood by MainActivity.nativeTouchButton. */
@@ -181,7 +181,8 @@ final class TouchControls {
         int camD = Math.max(dp(40), Math.round(0.10f * H));
         add(new Pad(Pad.CAM, R3, camD), s2x + stick2D / 2 - camD / 2, s2y - camD - Math.round(0.02f * H));
         // shoulders: left edge L2 above L1, right edge R2 above R1 (below the top row)
-        int yL2 = Math.round(0.20f * H), yL1 = yL2 + pillH + Math.round(0.02f * H);
+        int yL2 = Math.max(safeTop, Math.round(0.20f * H));
+        int yL1 = yL2 + pillH + Math.round(0.02f * H);
         add(new Pad(Pad.PILL, L2, pillW, pillH, "L2"), edge, yL2);
         add(new Pad(Pad.PILL, L1, pillW, pillH, "L1"), edge, yL1);
         add(new Pad(Pad.PILL, R2, pillW, pillH, "R2"), W - edge - pillW, yL2);
