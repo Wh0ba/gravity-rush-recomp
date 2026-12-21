@@ -2,6 +2,23 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Long-session fiber stack leak
+
+[Issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19)
+reports an Honor X9c crash on 0.4.4 after 44 minutes 38 seconds, and a
+separate run on the reporter's patched fork that passed 50 minutes
+without losing free guest address space. The leak was in the guest
+runtime, not the GPU driver.
+
+- On Linux x86-64, the
+  [standalone fiber regression](runtime/core/test/fiber_stack_test.c)
+  passed 4,000 reinitializations and checks for guest-owned stacks,
+  contained and partially overlapping ranges, allocation failure, and
+  finalization across a host switch. Stock code failed the reuse,
+  allocation failure, and handoff checks; the first version of the patch
+  failed the contained-range check.
+- `rt_core` built on Linux. The final patch has not been run on Android.
+
 ## Android bootstrap 0.4.4
 
 - The signed [stable APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Runtime
+
+- Fixed a fallback fiber stack leak that could exhaust the game's address
+  space and crash during long sessions. See
+  [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19).
+
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
