@@ -1625,6 +1625,8 @@ static void set_window(ANativeWindow *w) {
     pthread_mutex_unlock(&g_win_lock);
 }
 
+static std::atomic<bool> g_audio_foreground{false};
+
 void gr_platform_on_cmd(struct android_app *app, int32_t cmd) {
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
@@ -1647,6 +1649,7 @@ void gr_platform_on_cmd(struct android_app *app, int32_t cmd) {
         g_last_rot_query_us = 0;
         break;
     case APP_CMD_RESUME:
+        g_audio_foreground.store(true, std::memory_order_relaxed);
         gr_log(GR_LOG_INFO, "Lifecycle: RESUME");
         gr_platform_set_sensors_active(1);
         if (g_recenter_on_resume) {
@@ -1654,12 +1657,15 @@ void gr_platform_on_cmd(struct android_app *app, int32_t cmd) {
         }
         break;
     case APP_CMD_PAUSE:
+        g_audio_foreground.store(false, std::memory_order_relaxed);
         gr_log(GR_LOG_INFO, "Lifecycle: PAUSE");
         gr_platform_set_sensors_active(0);
         gr_log_flush();
         break;
     case APP_CMD_START: gr_log(GR_LOG_INFO, "Lifecycle: START"); break;
-    case APP_CMD_STOP: gr_log(GR_LOG_INFO, "Lifecycle: STOP"); gr_log_flush(); break;
+    case APP_CMD_STOP:
+        g_audio_foreground.store(false, std::memory_order_relaxed);
+        gr_log(GR_LOG_INFO, "Lifecycle: STOP"); gr_log_flush(); break;
     case APP_CMD_GAINED_FOCUS: gr_log(GR_LOG_INFO, "Lifecycle: GAINED_FOCUS"); break;
     case APP_CMD_LOST_FOCUS: gr_log(GR_LOG_INFO, "Lifecycle: LOST_FOCUS"); break;
     case APP_CMD_DESTROY: gr_log(GR_LOG_INFO, "Lifecycle: DESTROY"); gr_log_flush(); break;
@@ -1941,7 +1947,10 @@ static volatile int g_audio_open = 0;
 
 static aaudio_data_callback_result_t audio_data_cb(AAudioStream *, void *, void *audio, int32_t frames) {
     if (g_acb) g_acb(g_auser, static_cast<int16_t *>(audio), frames);
-    else memset(audio, 0, static_cast<size_t>(frames) * g_ach * sizeof(int16_t));
+    // Keep draining the guest mixer so blocking audio-output calls can still finish.
+    if (!g_acb || !g_audio_foreground.load(std::memory_order_relaxed)) {
+        memset(audio, 0, static_cast<size_t>(frames) * g_ach * sizeof(int16_t));
+    }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
