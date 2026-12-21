@@ -12,16 +12,22 @@ import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-public final class TouchLayoutActivity extends Activity {
+public final class TouchLayoutActivity extends Activity implements TouchControls.Editor {
     private static final String STATE_LAYOUT = "touch_layout";
+    private static final String STATE_LEGACY = "legacy";
+    private static final String STATE_TOOLBAR_BOTTOM = "toolbar_bottom";
     private TouchLayout draft;
     private TouchControls controls;
     private FrameLayout preview;
     private LinearLayout toolbar;
+    private PopupWindow toolbarPopup;
+    private boolean toolbarBottom;
+    private int toolbarTop;
     private SeekBar size;
     private SeekBar opacity;
     private TextView sizeLabel;
@@ -31,8 +37,9 @@ public final class TouchLayoutActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         float[] saved = state == null ? null : state.getFloatArray(STATE_LAYOUT);
-        draft = saved == null ? TouchLayout.load(this) : new TouchLayout(saved);
-        controls = new TouchControls(this, null, draft, this::selectControl);
+        draft = saved == null ? TouchLayout.load(this) : new TouchLayout(saved, state.getBoolean(STATE_LEGACY));
+        toolbarBottom = state != null && state.getBoolean(STATE_TOOLBAR_BOTTOM);
+        controls = new TouchControls(this, null, draft, this);
 
         preview = new FrameLayout(this);
         preview.setBackgroundColor(0xFF101820);
@@ -40,9 +47,8 @@ public final class TouchLayoutActivity extends Activity {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setBackgroundColor(0xFF1B2A39);
         toolbar.setPadding(dp(8), 0, dp(8), 0);
-        FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP);
-        preview.addView(toolbar, bar);
+        toolbarPopup = new PopupWindow(toolbar, 0, 0, false);
+        toolbarPopup.setAnimationStyle(0);
         sizeLabel = label("Select a control to resize");
         size = slider("Selected control size", 100, 35, controls::resizeSelected, 65);
         size.setEnabled(false);
@@ -52,6 +58,7 @@ public final class TouchLayoutActivity extends Activity {
         toolbar.addView(size, new LinearLayout.LayoutParams(0, dp(48), 1));
         toolbar.addView(label("Opacity"));
         toolbar.addView(opacity, new LinearLayout.LayoutParams(0, dp(48), 1));
+        toolbar.addView(button("Move bar", this::moveToolbar));
         toolbar.addView(button("Reset", this::reset));
         toolbar.addView(button("Done", this::saveAndFinish));
         preview.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
@@ -101,10 +108,24 @@ public final class TouchLayoutActivity extends Activity {
         return slider;
     }
 
-    private void selectControl(int key) {
+    @Override public void select(int key) {
         sizeLabel.setText(TouchControls.controlName(key) + " size");
         size.setEnabled(true);
         size.setProgress(Math.round(draft.scale(key) * 100) - 65);
+    }
+
+    @Override public void drag(boolean active, int top, int bottom) {
+        if (active) {
+            toolbar.setVisibility(View.INVISIBLE);
+        } else {
+            if (top < toolbarTop + toolbarPopup.getHeight() && bottom > toolbarTop) moveToolbar();
+            toolbar.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void moveToolbar() {
+        toolbarBottom = !toolbarBottom;
+        showToolbar();
     }
 
     private void reset() {
@@ -123,14 +144,26 @@ public final class TouchLayoutActivity extends Activity {
     }
 
     private void showPreview() {
-        if (!resumed || isFinishing() || isDestroyed()) return;
-        Insets safe = TouchControls.safeInsets(preview);
-        FrameLayout.LayoutParams bar = (FrameLayout.LayoutParams) toolbar.getLayoutParams();
-        if (bar.leftMargin != safe.left || bar.topMargin != safe.top || bar.rightMargin != safe.right) {
-            bar.setMargins(safe.left, safe.top, safe.right, 0);
-            toolbar.setLayoutParams(bar);
-        }
+        if (!resumed || isFinishing() || isDestroyed() || preview.getWindowToken() == null
+                || preview.getWidth() <= 0 || preview.getHeight() <= 0) return;
+        toolbarPopup.dismiss();
+        toolbar.setVisibility(View.VISIBLE);
         controls.show();
+        showToolbar();
+    }
+
+    private void showToolbar() {
+        Insets safe = TouchControls.safeInsets(preview);
+        int width = Math.max(1, preview.getWidth() - safe.left - safe.right);
+        int height = Math.max(1, Math.min(dp(52), preview.getHeight() - safe.top - safe.bottom));
+        toolbarTop = toolbarBottom ? Math.max(safe.top, preview.getHeight() - safe.bottom - height) : safe.top;
+        if (toolbarPopup.isShowing()) {
+            toolbarPopup.update(safe.left, toolbarTop, width, height);
+        } else {
+            toolbarPopup.setWidth(width);
+            toolbarPopup.setHeight(height);
+            toolbarPopup.showAtLocation(preview, Gravity.TOP | Gravity.LEFT, safe.left, toolbarTop);
+        }
     }
 
     private void enterImmersiveMode() {
@@ -158,6 +191,7 @@ public final class TouchLayoutActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        toolbarPopup.dismiss();
         controls.hide();
         super.onPause();
     }
@@ -165,5 +199,7 @@ public final class TouchLayoutActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putFloatArray(STATE_LAYOUT, draft.snapshot());
+        state.putBoolean(STATE_LEGACY, draft.isLegacy());
+        state.putBoolean(STATE_TOOLBAR_BOTTOM, toolbarBottom);
     }
 }

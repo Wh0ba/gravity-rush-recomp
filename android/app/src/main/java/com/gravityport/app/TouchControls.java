@@ -29,7 +29,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.IntConsumer;
 
 /**
  * Simple on-screen gamepad (PS4 / mobile layout) for phones without a controller.
@@ -58,11 +57,16 @@ final class TouchControls {
         void stick(int which, float x, float y, boolean active);
     }
 
+    interface Editor {
+        void select(int key);
+        void drag(boolean active, int top, int bottom);
+    }
+
     private final Activity act;
     private final Sink sink;
     private final List<Pad> pads = new ArrayList<>();
     private final TouchLayout draft;
-    private final IntConsumer onSelect;
+    private final Editor editor;
     private TouchLayout layout;
     private int safeLeft, safeTop, safeRight, safeBottom;
     private int selected = -1;
@@ -72,11 +76,11 @@ final class TouchControls {
         this(act, sink, null, null);
     }
 
-    TouchControls(Activity act, Sink sink, TouchLayout draft, IntConsumer onSelect) {
+    TouchControls(Activity act, Sink sink, TouchLayout draft, Editor editor) {
         this.act = act;
         this.sink = sink;
         this.draft = draft;
-        this.onSelect = onSelect;
+        this.editor = editor;
     }
 
     boolean isShown() {
@@ -154,9 +158,10 @@ final class TouchControls {
         layout = draft != null ? draft : TouchLayout.load(act);
         Insets safe = safeInsets(decor);
         safeLeft = Math.min(safe.left, W - 1);
-        safeTop = Math.min(safe.top + dp(58), H - 1);
+        safeTop = Math.min(safe.top, H - 1);
         safeRight = Math.max(safeLeft + 1, W - safe.right);
         safeBottom = Math.max(safeTop + 1, H - safe.bottom);
+        layout.migrateVerticalPositions(safeBottom - safeTop, dp(58));
         final int m = Math.max(dp(16), Math.round(0.035f * H));
         final int edge = m + Math.round(0.02f * W);          // extra horizontal margin (rounded corners / cutouts)
         final int d = Math.max(dp(44), Math.round(0.15f * H));      // round button diameter
@@ -166,7 +171,8 @@ final class TouchControls {
         final int pillW = Math.max(dp(64), Math.round(0.26f * H)), pillH = Math.max(dp(44), Math.round(0.13f * H));
 
         // left stick (bottom-left)
-        add(new Pad(Pad.STICK, 0, stickD), edge, H - m - stickD);
+        int stickTop = Math.min(H - m, safeBottom) - stickD;
+        add(new Pad(Pad.STICK, 0, stickD), edge, stickTop);
         // face buttons (bottom-right diamond)
         int cx = W - edge - r - d / 2, cy = H - m - r - d / 2;
         add(new Pad(Pad.TRIANGLE, TRIANGLE, d), cx - d / 2, cy - r - d / 2);
@@ -175,18 +181,20 @@ final class TouchControls {
         add(new Pad(Pad.CIRCLE, CIRCLE, d), cx + r - d / 2, cy - d / 2);
         // right (camera) stick, left of the face buttons
         int s2x = cx - r - d / 2 - Math.round(0.03f * W) - stick2D;
-        int s2y = H - m - stick2D;
+        int s2y = Math.min(H - m, safeBottom) - stick2D;
         add(new Pad(Pad.STICK, 1, stick2D), s2x, s2y);
         // camera reset (R3) above the right stick
         int camD = Math.max(dp(40), Math.round(0.10f * H));
         add(new Pad(Pad.CAM, R3, camD), s2x + stick2D / 2 - camD / 2, s2y - camD - Math.round(0.02f * H));
         // shoulders: left edge L2 above L1, right edge R2 above R1 (below the top row)
         int yL2 = Math.max(safeTop, Math.round(0.20f * H));
-        int yL1 = yL2 + pillH + Math.round(0.02f * H);
-        add(new Pad(Pad.PILL, L2, pillW, pillH, "L2"), edge, yL2);
-        add(new Pad(Pad.PILL, L1, pillW, pillH, "L1"), edge, yL1);
-        add(new Pad(Pad.PILL, R2, pillW, pillH, "R2"), W - edge - pillW, yL2);
-        add(new Pad(Pad.PILL, R1, pillW, pillH, "R1"), W - edge - pillW, yL1);
+        int shoulderGap = Math.round(0.02f * H);
+        int shoulderHeight = Math.min(pillH, Math.max(1, (stickTop - yL2 - 2 * shoulderGap) / 2));
+        int yL1 = yL2 + shoulderHeight + shoulderGap;
+        add(new Pad(Pad.PILL, L2, pillW, shoulderHeight, "L2"), edge, yL2);
+        add(new Pad(Pad.PILL, L1, pillW, shoulderHeight, "L1"), edge, yL1);
+        add(new Pad(Pad.PILL, R2, pillW, shoulderHeight, "R2"), W - edge - pillW, yL2);
+        add(new Pad(Pad.PILL, R1, pillW, shoulderHeight, "R1"), W - edge - pillW, yL1);
         // select / start, small, bottom centre
         int sw = Math.max(dp(56), Math.round(0.20f * H)), sh = Math.max(dp(30), Math.round(0.085f * H));
         add(new Pad(Pad.PILL, SELECT, sw, sh, "Select"), W / 2 - Math.round(0.03f * H) - sw, H - m - sh);
@@ -256,6 +264,7 @@ final class TouchControls {
         int w, h, left, top;
         PopupWindow popup;
         float dragX, dragY;
+        boolean dragging;
         final String label;
         boolean down;
         float kx, ky;   // stick knob offset, -1..1
@@ -375,11 +384,20 @@ final class TouchControls {
                     selected = key();
                     dragX = event.getRawX() - left;
                     dragY = event.getRawY() - top;
-                    onSelect.accept(selected);
+                    editor.select(selected);
                     for (Pad pad : pads) pad.invalidate();
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    if (!dragging) {
+                        dragging = true;
+                        editor.drag(true, top, top + h);
+                    }
                     move(Math.round(event.getRawX() - dragX), Math.round(event.getRawY() - dragY));
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) editor.drag(false, top, top + h);
+                    dragging = false;
                     break;
                 default:
                     break;

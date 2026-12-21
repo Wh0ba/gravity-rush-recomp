@@ -11,22 +11,37 @@ import java.io.IOException;
 import java.util.Arrays;
 
 final class TouchLayout {
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int CONTROL_COUNT = 13;
     private final float[] values;
+    private boolean legacy;
 
-    TouchLayout(float[] restored) {
+    TouchLayout(float[] restored, boolean legacy) {
+        this.legacy = legacy;
         values = restored != null && restored.length == 3 * CONTROL_COUNT + 1
                 ? restored.clone() : new float[3 * CONTROL_COUNT + 1];
         if (restored == null || restored.length != values.length) reset();
     }
 
     void reset() {
+        legacy = false;
         Arrays.fill(values, Float.NaN);
         setOpacity(1f);
     }
 
     float[] snapshot() { return values.clone(); }
+    boolean isLegacy() { return legacy; }
+
+    void migrateVerticalPositions(int safeHeight, int oldToolbarOffset) {
+        if (!legacy) return;
+        int offset = Math.min(oldToolbarOffset, safeHeight - 1);
+        for (int key = 0; key < CONTROL_COUNT; key++) {
+            if (Float.isFinite(y(key))) {
+                values[key * 3 + 1] = (offset + y(key) * (safeHeight - offset)) / safeHeight;
+            }
+        }
+        legacy = false;
+    }
     float x(int key) { return values[key * 3]; }
     float y(int key) { return values[key * 3 + 1]; }
     float scale(int key) {
@@ -54,15 +69,16 @@ final class TouchLayout {
 
     static TouchLayout load(Context context) {
         try (DataInputStream in = new DataInputStream(file(context).openRead())) {
-            if (in.readInt() == VERSION) {
+            int version = in.readInt();
+            if (version == 1 || version == VERSION) {
                 float[] data = new float[3 * CONTROL_COUNT + 1];
                 for (int i = 0; i < data.length; i++) data[i] = in.readFloat();
-                return new TouchLayout(data);
+                return new TouchLayout(data, version == 1);
             }
         } catch (IOException ignored) {
             // An absent or incomplete file uses the standard layout.
         }
-        return new TouchLayout(null);
+        return new TouchLayout(null, false);
     }
 
     boolean save(Context context) {
