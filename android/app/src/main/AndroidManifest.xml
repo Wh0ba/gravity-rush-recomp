@@ -53,6 +53,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".TouchLayoutActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
         <!-- the game: two builds that differ only in the generated game code (30 fps stock / 60 fps patched);
              separate ":game" process so quitting kills the guest threads without taking the launcher down -->
         <activity

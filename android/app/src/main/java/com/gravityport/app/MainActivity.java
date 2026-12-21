@@ -913,6 +913,7 @@ public class MainActivity extends NativeActivity {
                 getString(R.string.share_log),
                 getString(R.string.share_performance_csv),
                 "Touch controls: " + touchMode() + "  (tap to change)",
+                "Edit controls",
                 getString(R.string.menu_settings),
                 getString(R.string.menu_quit)
         };
@@ -928,8 +929,9 @@ public class MainActivity extends NativeActivity {
                         case 3: shareLogFile(); break;
                         case 4: sharePerformanceCsv(); break;
                         case 5: cycleTouchMode(); break;
-                        case 6: openSettings(); break;
-                        case 7: confirmQuit(); break;
+                        case 6: startActivity(new Intent(this, TouchLayoutActivity.class)); break;
+                        case 7: openSettings(); break;
+                        case 8: confirmQuit(); break;
                         default: break;
                     }
                 })

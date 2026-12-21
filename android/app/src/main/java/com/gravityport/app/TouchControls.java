@@ -7,8 +7,10 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.hardware.input.InputManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AtomicFile;
@@ -18,6 +20,7 @@ import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.PopupWindow;
 
 import java.io.File;
@@ -26,6 +29,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /**
  * Simple on-screen gamepad (PS4 / mobile layout) for phones without a controller.
@@ -44,6 +48,10 @@ import java.util.List;
 final class TouchControls {
     /** Button ids understood by MainActivity.nativeTouchButton. */
     static final int CROSS = 0, CIRCLE = 1, SQUARE = 2, TRIANGLE = 3, L1 = 4, R1 = 5, L2 = 6, R2 = 7, START = 8, SELECT = 9, R3 = 10;
+    private static final String[] CONTROL_NAMES = {"Cross", "Circle", "Square", "Triangle", "L1", "R1",
+            "L2", "R2", "Start", "Select", "Cam", "Left stick", "Right stick"};
+
+    static String controlName(int key) { return CONTROL_NAMES[key]; }
 
     interface Sink {
         void button(int id, boolean down);
@@ -52,13 +60,23 @@ final class TouchControls {
 
     private final Activity act;
     private final Sink sink;
-    private final List<PopupWindow> popups = new ArrayList<>();
     private final List<Pad> pads = new ArrayList<>();
+    private final TouchLayout draft;
+    private final IntConsumer onSelect;
+    private TouchLayout layout;
+    private int safeLeft, safeTop, safeRight, safeBottom;
+    private int selected = -1;
     private boolean shown;
 
     TouchControls(Activity act, Sink sink) {
+        this(act, sink, null, null);
+    }
+
+    TouchControls(Activity act, Sink sink, TouchLayout draft, IntConsumer onSelect) {
         this.act = act;
         this.sink = sink;
+        this.draft = draft;
+        this.onSelect = onSelect;
     }
 
     boolean isShown() {
@@ -113,13 +131,32 @@ final class TouchControls {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, act.getResources().getDisplayMetrics()));
     }
 
+    static Insets safeInsets(View view) {
+        WindowInsets insets = view.getRootWindowInsets();
+        if (insets == null) return Insets.NONE;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.displayCutout() | WindowInsets.Type.mandatorySystemGestures());
+        }
+        android.view.DisplayCutout cutout = insets.getDisplayCutout();
+        Insets gestures = insets.getMandatorySystemGestureInsets();
+        return cutout == null ? gestures : Insets.max(gestures, Insets.of(cutout.getSafeInsetLeft(),
+                cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom()));
+    }
+
     void show() {
         hide();
         final View decor = act.getWindow().getDecorView();
-        if (decor.getWindowToken() == null || decor.getWidth() <= 0) {
+        if (decor.getWindowToken() == null || decor.getWidth() <= 0 || decor.getHeight() <= 0) {
             return;
         }
         final int W = decor.getWidth(), H = decor.getHeight();
+        layout = draft != null ? draft : TouchLayout.load(act);
+        Insets safe = safeInsets(decor);
+        safeLeft = Math.min(safe.left, W - 1);
+        safeTop = Math.min(safe.top + dp(58), H - 1);
+        safeRight = Math.max(safeLeft + 1, W - safe.right);
+        safeBottom = Math.max(safeTop + 1, H - safe.bottom);
         final int m = Math.max(dp(16), Math.round(0.035f * H));
         final int edge = m + Math.round(0.02f * W);          // extra horizontal margin (rounded corners / cutouts)
         final int d = Math.max(dp(44), Math.round(0.15f * H));      // round button diameter
@@ -157,6 +194,13 @@ final class TouchControls {
     }
 
     private void add(Pad pad, int x, int y) {
+        int key = pad.key();
+        pad.resize(layout.scale(key));
+        boolean hasPosition = Float.isFinite(layout.x(key)) && Float.isFinite(layout.y(key));
+        int left = hasPosition ? safeLeft + Math.round(layout.x(key) * (safeRight - safeLeft)) : x;
+        int top = hasPosition ? safeTop + Math.round(layout.y(key) * (safeBottom - safeTop)) : y;
+        pad.place(left, top);
+        pad.setAlpha(layout.opacity());
         PopupWindow p = new PopupWindow(pad, pad.w, pad.h, false);
         p.setTouchable(true);
         p.setClippingEnabled(false);
@@ -164,28 +208,53 @@ final class TouchControls {
         p.setSplitTouchEnabled(true);
         p.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         try {
-            p.showAtLocation(act.getWindow().getDecorView(), Gravity.TOP | Gravity.START, x, y);
+            p.showAtLocation(act.getWindow().getDecorView(), Gravity.TOP | Gravity.LEFT, pad.left, pad.top);
         } catch (RuntimeException e) {
             return;   // window gone
         }
-        popups.add(p);
+        pad.popup = p;
         pads.add(pad);
     }
 
     void hide() {
-        for (Pad p : pads) p.release();
-        for (PopupWindow p : popups) {
-            try { p.dismiss(); } catch (RuntimeException ignored) { }
+        for (Pad pad : pads) {
+            if (draft == null) pad.release();
+            try { pad.popup.dismiss(); } catch (RuntimeException ignored) { }
         }
-        popups.clear();
         pads.clear();
         shown = false;
+    }
+
+    void resizeSelected(float scale) {
+        if (draft == null || selected < 0) return;
+        draft.setScale(selected, scale);
+        for (Pad pad : pads) {
+            if (pad.key() != selected) continue;
+            int cx = pad.left + pad.w / 2, cy = pad.top + pad.h / 2;
+            pad.resize(draft.scale(selected));
+            pad.move(cx - pad.w / 2, cy - pad.h / 2);
+            break;
+        }
+    }
+
+    void setOpacity(float opacity) {
+        if (draft == null) return;
+        draft.setOpacity(opacity);
+        for (Pad pad : pads) pad.setAlpha(draft.opacity());
+    }
+
+    void clearSelection() {
+        selected = -1;
+        for (Pad pad : pads) pad.invalidate();
     }
 
     /** One control (a button or a stick) = one view in its own popup window. */
     private final class Pad extends View {
         static final int CROSS = 0, CIRCLE = 1, SQUARE = 2, TRIANGLE = 3, PILL = 4, STICK = 5, CAM = 6;
-        final int kind, id, w, h;
+        final int kind, id, baseWidth, baseHeight;
+        int w, h, left, top;
+        PopupWindow popup;
+        float dragX, dragY;
         final String label;
         boolean down;
         float kx, ky;   // stick knob offset, -1..1
@@ -200,17 +269,39 @@ final class TouchControls {
             super(act);
             this.kind = kind;
             this.id = id;
-            this.w = w;
-            this.h = h;
+            this.baseWidth = w;
+            this.baseHeight = h;
             this.label = label;
             line.setStyle(Paint.Style.STROKE);
-            line.setStrokeWidth(Math.max(2f, Math.min(w, h) * 0.04f));
             text.setColor(0xCCFFFFFF);
             text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(Math.min(w, h) * (kind == PILL ? 0.38f : 0.30f));
             text.setFakeBoldText(true);
-            setMinimumWidth(w);
-            setMinimumHeight(h);
+            setContentDescription(controlName(key()));
+        }
+
+        int key() { return kind == STICK ? 11 + id : id; }
+
+        void resize(float scale) {
+            float fit = Math.min(scale, Math.min((safeRight - safeLeft) / (float) baseWidth,
+                    (safeBottom - safeTop) / (float) baseHeight));
+            w = Math.max(1, Math.round(baseWidth * fit));
+            h = Math.max(1, Math.round(baseHeight * fit));
+            line.setStrokeWidth(Math.max(2f, Math.min(w, h) * 0.04f));
+            text.setTextSize(Math.min(w, h) * (kind == PILL ? 0.38f : 0.30f));
+            requestLayout();
+            invalidate();
+        }
+
+        void place(int x, int y) {
+            left = Math.max(safeLeft, Math.min(x, safeRight - w));
+            top = Math.max(safeTop, Math.min(y, safeBottom - h));
+        }
+
+        void move(int x, int y) {
+            place(x, y);
+            popup.update(left, top, w, h);
+            draft.setPosition(key(), (left - safeLeft) / (float) (safeRight - safeLeft),
+                    (top - safeTop) / (float) (safeBottom - safeTop));
         }
 
         @Override
@@ -242,6 +333,7 @@ final class TouchControls {
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
+            if (draft != null) return editTouch(e);
             int a = e.getActionMasked();
             switch (a) {
                 case MotionEvent.ACTION_DOWN:
@@ -276,6 +368,24 @@ final class TouchControls {
             }
         }
 
+        private boolean editTouch(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    selected = key();
+                    dragX = event.getRawX() - left;
+                    dragY = event.getRawY() - top;
+                    onSelect.accept(selected);
+                    for (Pad pad : pads) pad.invalidate();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    move(Math.round(event.getRawX() - dragX), Math.round(event.getRawY() - dragY));
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
+
         private void moveStick(float x, float y) {
             float rad = w * 0.5f;
             float dx = (x - rad) / rad, dy = (y - rad) / rad;
@@ -289,12 +399,13 @@ final class TouchControls {
 
         @Override
         protected void onDraw(Canvas c) {
-            int bg = down ? 0x99FFFFFF : 0x66000000;   // dark translucent when idle (readable on bright sky), light when pressed
+            boolean highlighted = draft != null && selected == key();
+            int bg = highlighted ? 0xAA235881 : (down ? 0x99FFFFFF : 0x66000000);
             float cx = w / 2f, cy = h / 2f;
             float inset = line.getStrokeWidth();
             text.setShadowLayer(4f, 0f, 0f, 0xFF000000);
             if (kind == STICK) {
-                fill.setColor(0x44000000);
+                fill.setColor(highlighted ? bg : 0x44000000);
                 fill.setStyle(Paint.Style.FILL);
                 c.drawCircle(cx, cy, w / 2f - inset, fill);
                 line.setColor(0xAAFFFFFF);

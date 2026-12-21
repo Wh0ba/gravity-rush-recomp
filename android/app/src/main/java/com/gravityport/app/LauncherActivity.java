@@ -720,6 +720,7 @@ public class LauncherActivity extends Activity {
             }
         });
         col.addView(remember);
+        actionButton(col, "Edit controls", false, () -> startActivity(new Intent(this, TouchLayoutActivity.class)));
     }
 
     private void buildUi() {
