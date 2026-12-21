@@ -75,6 +75,9 @@ public class LauncherActivity extends Activity {
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
+    static final String P_REMEMBER_TOUCH_VISIBILITY = "remember_touch_visibility";
+    static final String TOUCH_VISIBILITY_PREFS = "touch_visibility";
+    static final String TOUCH_VISIBLE = "visible";
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
     static final String P_STEER = "slide_steer_pct";       // gravity slide stick steering: finger travel, % of panel width (0 = off)
     static final String EXTRA_SHOW_SETTINGS = "show_settings";
@@ -705,9 +708,20 @@ public class LauncherActivity extends Activity {
         tc.addView(tcOff);
         String tcv = prefs.getString(P_TOUCH, "auto");
         tc.check(tcv.equals("on") ? tcOn.getId() : (tcv.equals("off") ? tcOff.getId() : tcAuto.getId()));
-        tc.setOnCheckedChangeListener((g, id) -> prefs.edit().putString(P_TOUCH, id == tcOn.getId() ? "on" : (id == tcOff.getId() ? "off" : "auto")).apply());
+        tc.setOnCheckedChangeListener((g, id) -> {
+            prefs.edit().putString(P_TOUCH, id == tcOn.getId() ? "on" : (id == tcOff.getId() ? "off" : "auto")).apply();
+            getSharedPreferences(TOUCH_VISIBILITY_PREFS, MODE_PRIVATE).edit().remove(TOUCH_VISIBLE).apply();
+        });
         col.addView(tc);
-        hint(col, "Hiding touch controls also hides the in-game cog. Press Back to open the menu.");
+        hint(col, "Hold the in-game cog to hide or show the controls. Tap it to open the menu.");
+        Switch remember = toggle("Remember touch visibility across launches", P_REMEMBER_TOUCH_VISIBILITY, false);
+        remember.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean(P_REMEMBER_TOUCH_VISIBILITY, checked).apply();
+            if (!checked) {
+                getSharedPreferences(TOUCH_VISIBILITY_PREFS, MODE_PRIVATE).edit().remove(TOUCH_VISIBLE).apply();
+            }
+        });
+        col.addView(remember);
     }
 
     private void buildUi() {

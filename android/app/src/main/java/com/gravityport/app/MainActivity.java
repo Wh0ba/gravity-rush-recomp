@@ -207,7 +207,27 @@ public class MainActivity extends NativeActivity {
 
     // ---- on-screen touch controls (setting: LauncherActivity.P_TOUCH) ----
     private TouchControls touchControls;
+    private Boolean touchVisibilityOverride;
+    private boolean rememberTouchVisibility;
     private android.hardware.input.InputManager.InputDeviceListener padListener;
+
+    private android.content.SharedPreferences touchVisibilityPrefs() {
+        return getSharedPreferences(LauncherActivity.TOUCH_VISIBILITY_PREFS, MODE_PRIVATE);
+    }
+
+    private boolean wantTouchControls() {
+        if (touchVisibilityOverride != null) return touchVisibilityOverride;
+        String mode = touchMode();
+        return mode.equals("on") || (mode.equals("auto") && !TouchControls.gamepadConnected());
+    }
+
+    private void toggleTouchVisibility() {
+        touchVisibilityOverride = !wantTouchControls();
+        if (rememberTouchVisibility) {
+            touchVisibilityPrefs().edit().putBoolean(LauncherActivity.TOUCH_VISIBLE, touchVisibilityOverride).apply();
+        }
+        updateTouchControls();
+    }
 
     /** "auto" (on when no gamepad is connected), "on" or "off". gr_env.txt GR_TOUCH_CONTROLS wins over the saved setting. */
     private String touchMode() {
@@ -239,8 +259,6 @@ public class MainActivity extends NativeActivity {
 
     private void updateTouchControls() {
         if (savePicker != null || !resumed || isFinishing() || isDestroyed()) return;
-        String mode = touchMode();
-        boolean want = mode.equals("on") || (mode.equals("auto") && !TouchControls.gamepadConnected());
         if (touchControls == null) {
             touchControls = new TouchControls(this, new TouchControls.Sink() {
                 @Override public void button(int id, boolean down) {
@@ -251,13 +269,12 @@ public class MainActivity extends NativeActivity {
                 }
             });
         }
-        if (want) {
+        if (wantTouchControls()) {
             if (!touchControls.isShown()) touchControls.show();
-            showOverlayControls();
         } else {
             touchControls.hide();
-            hideMenuButton();
         }
+        showOverlayControls();
         if (padListener == null) {
             padListener = TouchControls.listen(this, () -> getWindow().getDecorView().post(this::updateTouchControls));
         }
@@ -265,6 +282,15 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        rememberTouchVisibility = getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE)
+                .getBoolean(LauncherActivity.P_REMEMBER_TOUCH_VISIBILITY, false);
+        if (savedInstanceState != null) {
+            if (savedInstanceState.containsKey(LauncherActivity.TOUCH_VISIBLE)) {
+                touchVisibilityOverride = savedInstanceState.getBoolean(LauncherActivity.TOUCH_VISIBLE);
+            }
+        } else if (rememberTouchVisibility && touchVisibilityPrefs().contains(LauncherActivity.TOUCH_VISIBLE)) {
+            touchVisibilityOverride = touchVisibilityPrefs().getBoolean(LauncherActivity.TOUCH_VISIBLE, false);
+        }
         diagnosticRunId = UUID.randomUUID().toString();
         if (Build.VERSION.SDK_INT >= 30) {
             try {
@@ -417,6 +443,12 @@ public class MainActivity extends NativeActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (touchVisibilityOverride != null) state.putBoolean(LauncherActivity.TOUCH_VISIBLE, touchVisibilityOverride);
+    }
+
+    @Override
     protected void onPause() {
         resumed = false;
         cancelSavePicker();
@@ -551,12 +583,15 @@ public class MainActivity extends NativeActivity {
         int padding = dpToPx(15);
         button.setPadding(padding, padding, padding, padding);
         button.setOnClickListener(v -> showGameMenuUi());
+        button.setOnLongClickListener(v -> {
+            toggleTouchVisibility();
+            return true;
+        });
         return button;
     }
 
     private void showOverlayControls() {
-        if (savePicker != null || !resumed || isFinishing() || isDestroyed()
-                || touchControls == null || !touchControls.isShown()) {
+        if (savePicker != null || !resumed || isFinishing() || isDestroyed() || touchControls == null) {
             return;
         }
         View decorView = getWindow().getDecorView();
@@ -565,12 +600,14 @@ public class MainActivity extends NativeActivity {
             return;
         }
         if (menuOverlayPopup != null && menuOverlayPopup.isShowing()) {
+            menuOverlayPopup.getContentView().setAlpha(touchControls.isShown() ? 1f : 0.45f);
             return;
         }
 
         // NativeActivity calls getWindow().takeSurface(this), so Views inside DecorView
         // are not drawn; a non-focusable PopupWindow renders reliably on top.
         ImageButton button = makeMenuButton();
+        button.setAlpha(touchControls.isShown() ? 1f : 0.45f);
         int size = dpToPx(48);
         PopupWindow popup = new PopupWindow(button, size, size, false);
         popup.setTouchable(true);
@@ -914,6 +951,8 @@ public class MainActivity extends NativeActivity {
         String m = touchMode();
         String next = m.equals("auto") ? "on" : (m.equals("on") ? "off" : "auto");
         getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putString(LauncherActivity.P_TOUCH, next).apply();
+        touchVisibilityOverride = null;
+        touchVisibilityPrefs().edit().remove(LauncherActivity.TOUCH_VISIBLE).apply();
         updateTouchControls();
         Toast.makeText(this, "Touch controls: " + next, Toast.LENGTH_SHORT).show();
     }
