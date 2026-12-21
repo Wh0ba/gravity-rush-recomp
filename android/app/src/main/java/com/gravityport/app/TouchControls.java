@@ -69,6 +69,8 @@ final class TouchControls {
     private final Editor editor;
     private TouchLayout layout;
     private int safeLeft, safeTop, safeRight, safeBottom;
+    private final int[] viewportOrigin = new int[2];
+    private final android.graphics.Rect legacyBounds = new android.graphics.Rect();
     private int selected = -1;
     private boolean shown;
 
@@ -148,6 +150,17 @@ final class TouchControls {
                 cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom()));
     }
 
+    private static Insets cutoutInsets(View view) {
+        WindowInsets insets = view.getRootWindowInsets();
+        if (insets == null) return Insets.NONE;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+        }
+        android.view.DisplayCutout cutout = insets.getDisplayCutout();
+        return cutout == null ? Insets.NONE : Insets.of(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+    }
+
     void show() {
         hide();
         final View decor = act.getWindow().getDecorView();
@@ -156,12 +169,20 @@ final class TouchControls {
         }
         final int W = decor.getWidth(), H = decor.getHeight();
         layout = draft != null ? draft : TouchLayout.load(act);
-        Insets safe = safeInsets(decor);
+        // Gesture strips can remain reserved to Android input in immersive mode.
+        // Only the hardware cutout limits where a control can be drawn.
+        Insets safe = cutoutInsets(decor);
         safeLeft = Math.min(safe.left, W - 1);
         safeTop = Math.min(safe.top, H - 1);
         safeRight = Math.max(safeLeft + 1, W - safe.right);
         safeBottom = Math.max(safeTop + 1, H - safe.bottom);
-        layout.migrateVerticalPositions(safeBottom - safeTop, dp(58));
+        decor.getLocationOnScreen(viewportOrigin);
+        if (layout.usesLegacyBounds()) {
+            Insets old = safeInsets(decor);
+            int left = Math.min(old.left, W - 1);
+            int top = Math.min(old.top + (layout.version() == 1 ? dp(58) : 0), H - 1);
+            legacyBounds.set(left, top, Math.max(left + 1, W - old.right), Math.max(top + 1, H - old.bottom));
+        }
         final int m = Math.max(dp(16), Math.round(0.035f * H));
         final int edge = m + Math.round(0.02f * W);          // extra horizontal margin (rounded corners / cutouts)
         final int d = Math.max(dp(44), Math.round(0.15f * H));      // round button diameter
@@ -199,25 +220,38 @@ final class TouchControls {
         int sw = Math.max(dp(56), Math.round(0.20f * H)), sh = Math.max(dp(30), Math.round(0.085f * H));
         add(new Pad(Pad.PILL, SELECT, sw, sh, "Select"), W / 2 - Math.round(0.03f * H) - sw, H - m - sh);
         add(new Pad(Pad.PILL, START, sw, sh, "Start"), W / 2 + Math.round(0.03f * H), H - m - sh);
+        layout.finishMigration();
         shown = true;
     }
 
     private void add(Pad pad, int x, int y) {
         int key = pad.key();
         pad.resize(layout.scale(key));
-        boolean hasPosition = Float.isFinite(layout.x(key)) && Float.isFinite(layout.y(key));
-        int left = hasPosition ? safeLeft + Math.round(layout.x(key) * (safeRight - safeLeft)) : x;
-        int top = hasPosition ? safeTop + Math.round(layout.y(key) * (safeBottom - safeTop)) : y;
-        pad.place(left, top);
+        if (Float.isFinite(layout.x(key)) && Float.isFinite(layout.y(key))) {
+            if (layout.usesLegacyBounds()) {
+                x = legacyBounds.left + Math.round(layout.x(key) * legacyBounds.width());
+                y = legacyBounds.top + Math.round(layout.y(key) * legacyBounds.height());
+            } else {
+                x = safeLeft + Math.round(layout.x(key) * pad.horizontalTravel());
+                y = safeTop + Math.round(layout.y(key) * pad.verticalTravel());
+            }
+            pad.place(x, y);
+            if (layout.usesLegacyBounds()) pad.savePosition();
+        } else {
+            pad.place(x, y);
+        }
         pad.setAlpha(layout.opacity());
         PopupWindow p = new PopupWindow(pad, pad.w, pad.h, false);
         p.setTouchable(true);
         p.setClippingEnabled(false);
+        p.setAttachedInDecor(false);
+        p.setIsLaidOutInScreen(true);
         p.setOutsideTouchable(false);
         p.setSplitTouchEnabled(true);
         p.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         try {
-            p.showAtLocation(act.getWindow().getDecorView(), Gravity.TOP | Gravity.LEFT, pad.left, pad.top);
+            p.showAtLocation(act.getWindow().getDecorView(), Gravity.TOP | Gravity.LEFT,
+                    viewportOrigin[0] + pad.left, viewportOrigin[1] + pad.top);
         } catch (RuntimeException e) {
             return;   // window gone
         }
@@ -302,16 +336,23 @@ final class TouchControls {
             invalidate();
         }
 
+        int horizontalTravel() { return Math.max(0, safeRight - safeLeft - w); }
+        int verticalTravel() { return Math.max(0, safeBottom - safeTop - h); }
+
         void place(int x, int y) {
-            left = Math.max(safeLeft, Math.min(x, safeRight - w));
-            top = Math.max(safeTop, Math.min(y, safeBottom - h));
+            left = Math.max(safeLeft, Math.min(x, safeLeft + horizontalTravel()));
+            top = Math.max(safeTop, Math.min(y, safeTop + verticalTravel()));
+        }
+
+        void savePosition() {
+            layout.setPosition(key(), (left - safeLeft) / (float) Math.max(1, horizontalTravel()),
+                    (top - safeTop) / (float) Math.max(1, verticalTravel()));
         }
 
         void move(int x, int y) {
             place(x, y);
-            popup.update(left, top, w, h);
-            draft.setPosition(key(), (left - safeLeft) / (float) (safeRight - safeLeft),
-                    (top - safeTop) / (float) (safeBottom - safeTop));
+            popup.update(viewportOrigin[0] + left, viewportOrigin[1] + top, w, h);
+            savePosition();
         }
 
         @Override
@@ -421,7 +462,7 @@ final class TouchControls {
             boolean highlighted = draft != null && selected == key();
             int bg = highlighted ? 0xAA235881 : (down ? 0x99FFFFFF : 0x66000000);
             float cx = w / 2f, cy = h / 2f;
-            float inset = line.getStrokeWidth();
+            float inset = line.getStrokeWidth() / 2f;
             text.setShadowLayer(4f, 0f, 0f, 0xFF000000);
             if (kind == STICK) {
                 fill.setColor(highlighted ? bg : 0x44000000);

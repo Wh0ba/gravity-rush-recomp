@@ -19,7 +19,7 @@ import android.widget.Toast;
 
 public final class TouchLayoutActivity extends Activity implements TouchControls.Editor {
     private static final String STATE_LAYOUT = "touch_layout";
-    private static final String STATE_LEGACY = "legacy";
+    private static final String STATE_VERSION = "layout_version";
     private static final String STATE_TOOLBAR_BOTTOM = "toolbar_bottom";
     private TouchLayout draft;
     private TouchControls controls;
@@ -37,7 +37,8 @@ public final class TouchLayoutActivity extends Activity implements TouchControls
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         float[] saved = state == null ? null : state.getFloatArray(STATE_LAYOUT);
-        draft = saved == null ? TouchLayout.load(this) : new TouchLayout(saved, state.getBoolean(STATE_LEGACY));
+        draft = saved == null ? TouchLayout.load(this)
+                : new TouchLayout(saved, state.getInt(STATE_VERSION, state.getBoolean("legacy") ? 1 : 2));
         toolbarBottom = state != null && state.getBoolean(STATE_TOOLBAR_BOTTOM);
         controls = new TouchControls(this, null, draft, this);
 
@@ -199,7 +200,7 @@ public final class TouchLayoutActivity extends Activity implements TouchControls
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putFloatArray(STATE_LAYOUT, draft.snapshot());
-        state.putBoolean(STATE_LEGACY, draft.isLegacy());
+        state.putInt(STATE_VERSION, draft.version());
         state.putBoolean(STATE_TOOLBAR_BOTTOM, toolbarBottom);
     }
 }

@@ -207,6 +207,7 @@ public class MainActivity extends NativeActivity {
 
     // ---- on-screen touch controls (setting: LauncherActivity.P_TOUCH) ----
     private TouchControls touchControls;
+    private int touchDisplayRotation = -1;
     private static final String SAVED_TOUCH_VISIBLE = "touch_visible";
     private Boolean touchVisibilityOverride;
     private boolean rememberTouchVisibility;
@@ -531,6 +532,12 @@ public class MainActivity extends NativeActivity {
     private void pushDisplayRotation() {
         Display d = getCurrentDisplay();
         int rot = (d != null) ? d.getRotation() : Surface.ROTATION_90;
+        if (touchDisplayRotation != rot) {
+            touchDisplayRotation = rot;
+            if (touchControls != null) touchControls.hide();
+            hideMenuButton();
+            scheduleOverlayControls();
+        }
         try {
             nativeSetDisplayRotation(rot);
         } catch (UnsatisfiedLinkError ignored) {
