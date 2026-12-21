@@ -75,6 +75,51 @@ struct Scene {
 };
 thread_local Scene S;
 
+/* Optional detail, collected under g_be_mu with the draw and texture caches. */
+struct RenderWorkGroup {
+    uint64_t shader = 0, splits = 0, copies = 0, bytes = 0;
+    uint32_t width = 0, height = 0;
+};
+static std::vector<RenderWorkGroup> s_render_work;
+static bool s_profile_render_work = false;
+static uint64_t s_render_work_shader = 0, s_render_work_next = 0, s_render_work_other = 0;
+static uint64_t s_desc_memo = 0, s_desc_quick = 0, s_desc_resolved = 0, s_desc_writes = 0;
+
+static void record_render_work(uint64_t shader, const RImg &target, uint64_t bytes) {
+    auto group = std::find_if(s_render_work.begin(), s_render_work.end(), [&](const RenderWorkGroup &entry) {
+        return entry.shader == shader && entry.width == target.vw && entry.height == target.vh;
+    });
+    if (group == s_render_work.end()) {
+        if (s_render_work.size() >= 64) {
+            ++s_render_work_other;
+            return;
+        }
+        s_render_work.push_back({shader, 0, 0, 0, target.vw, target.vh});
+        group = s_render_work.end() - 1;
+    }
+    if (bytes) {
+        ++group->copies;
+        group->bytes += bytes;
+    } else {
+        ++group->splits;
+    }
+}
+
+static void report_render_work() {
+    GXM_LOGI("render work: memo=%llu quick=%llu resolved=%llu descriptor_writes=%llu ungrouped=%llu",
+             (unsigned long long)s_desc_memo, (unsigned long long)s_desc_quick,
+             (unsigned long long)s_desc_resolved, (unsigned long long)s_desc_writes,
+             (unsigned long long)s_render_work_other);
+    for (const auto &group : s_render_work) {
+        GXM_LOGI("render work: shader=%016llx target=%ux%u splits=%llu copies=%llu bytes=%llu",
+                 (unsigned long long)group.shader, group.width, group.height,
+                 (unsigned long long)group.splits, (unsigned long long)group.copies,
+                 (unsigned long long)group.bytes);
+    }
+    s_render_work.clear();
+    s_desc_memo = s_desc_quick = s_desc_resolved = s_desc_writes = s_render_work_other = 0;
+}
+
 uint64_t fnv(const void *p, size_t n, uint64_t h = 1469598103934665603ull) {
     const uint8_t *b = (const uint8_t *)p; size_t i = 0;   /* 8 bytes per step (keys are in-process only) */
     for (; i + 8 <= n; i += 8) { uint64_t v; memcpy(&v, b + i, 8); h = (h ^ v) * 0x9FB21C651E98DF25ull; h ^= h >> 29; }
@@ -116,6 +161,10 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 /* ================================================================================================ */
 /* hooks used by gxm_vk_core.cpp                                                                     */
 void vkd_init() {
+    s_profile_render_work = env_flag("GXM_PROFILE_RENDER_WORK", false);
+    s_render_work_next = 0;
+    s_render_work.clear();
+    s_desc_memo = s_desc_quick = s_desc_resolved = s_desc_writes = s_render_work_other = 0;
     g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
     g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
     g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
@@ -369,6 +418,7 @@ static VkImageView get_crop(RImg *r, uint32_t x0, uint32_t y0, uint32_t w, uint3
     }
     if (cp->scene != S.pass_id) {
         cp->scene = S.pass_id; g_prof.crop_n++; g_prof.crop_kb += (uint64_t)sw * sh * fmt_bpp(r->fmt) / 1024;
+        if (s_profile_render_work) record_render_work(s_render_work_shader, *r, (uint64_t)sw * sh * fmt_bpp(r->fmt));
         const VkAccessFlags all_w = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
         VkImageMemoryBarrier b[2];
         vkc_fill_image_barrier(b[0], r->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, all_w, VK_ACCESS_TRANSFER_READ_BIT);
@@ -868,7 +918,12 @@ static VkDescriptorSet get_texture_set_q(Ctx &c, Program *vprog, Program *fprog,
 static VkDescriptorSet get_texture_set(Ctx &c, Program *vprog, Program *fprog, bool fetch) {
     /* memo of the previous call: nothing relevant changed (no sceGxmSet*Texture since, same programs, same pass) -> same set, no key hashing / map lookup */
     auto &m = c.tmemo; uint64_t att = 0; memcpy(&att, &S.att_view, sizeof S.att_view);
-    if (m.set && m.gen == c.tex_gen && m.vp == vprog && m.fp == fprog && m.fetch == (int)fetch && m.pass == S.pass_id && m.att == att) { VkDescriptorSet o; memcpy(&o, &m.set, sizeof o); return o; }
+    if (m.set && m.gen == c.tex_gen && m.vp == vprog && m.fp == fprog && m.fetch == (int)fetch && m.pass == S.pass_id && m.att == att) {
+        if (s_profile_render_work) ++s_desc_memo;
+        VkDescriptorSet result;
+        memcpy(&result, &m.set, sizeof result);
+        return result;
+    }
     VkDescriptorSet r = get_texture_set_q(c, vprog, fprog, fetch);
     if (r) { m.vp = vprog; m.fp = fprog; m.fetch = fetch; m.pass = S.pass_id; m.att = att; m.gen = c.tex_gen; m.set = 0; memcpy(&m.set, &r, sizeof r); } else m.set = 0;
     return r;
@@ -883,7 +938,11 @@ static VkDescriptorSet get_texture_set_q(Ctx &c, Program *vprog, Program *fprog,
             if (vprog && ((vprog->tex_used >> i) & 1) && c.vtex_set[i]) qk = fnv(c.vtex[i], 16, qk ^ (uint64_t)(i + 101));
         }
         if (fetch) qk = fnv(&S.att_view, sizeof(VkImageView), qk ^ 0xFB);
-        auto qi = s_dq[g_cur_slot].find(qk); if (qi != s_dq[g_cur_slot].end()) return qi->second;
+        auto qi = s_dq[g_cur_slot].find(qk);
+        if (qi != s_dq[g_cur_slot].end()) {
+            if (s_profile_render_work) ++s_desc_quick;
+            return qi->second;
+        }
     }
     VkDescriptorSet res = get_texture_set_slow(c, vprog, fprog, fetch);
     if (res) s_dq[g_cur_slot][qk] = res;
@@ -901,7 +960,11 @@ static VkDescriptorSet get_texture_set_slow(Ctx &c, Program *vprog, Program *fpr
     uint64_t h = fnv(bs, sizeof bs);
     if (fetch) h = fnv(&S.att_view, sizeof(VkImageView), h ^ 0xFB);
     auto &cache = s_desc[g_cur_slot];
-    auto it = cache.find(h); if (it != cache.end()) return it->second;
+    auto it = cache.find(h);
+    if (it != cache.end()) {
+        if (s_profile_render_work) ++s_desc_resolved;
+        return it->second;
+    }
     Slot &sl = V.slots[g_cur_slot];
     VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; ai.descriptorPool = sl.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &V.dsl1;
     VkDescriptorSet ds = VK_NULL_HANDLE;
@@ -918,6 +981,7 @@ static VkDescriptorSet get_texture_set_slow(Ctx &c, Program *vprog, Program *fpr
         nw = 33;
     }
     vkUpdateDescriptorSets(V.dev, nw, w, 0, nullptr);
+    if (s_profile_render_work) s_desc_writes += nw;
     cache[h] = ds; return ds;
 }
 
@@ -1444,7 +1508,19 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         }
         if (!smemo_ok && !g_hazard_tracking) { sm.vp = vprog; sm.fp = fprog; sm.col = S.col; sm.fp_on = fp_on; sm.gen = sgen; sm.tgen = c.tex_gen; sm.self = selfsample; }
         /* region-overlap tracking (skip the split when the sampled region was not written in this pass) is experimental: it coincided with hangs, so it is opt-in */
-        if (g_hazard_tracking ? hazard : S.pass_draws > 0 && selfsample) { Scene::Rc dr = draw_rect(c, xm); g_prof.split_self++; split_scene(&dr); }
+        if (s_profile_render_work) {
+            s_render_work_shader = fprog ? fprog->hash : 0;
+            if (V.frame >= s_render_work_next) {
+                if (s_render_work_next) report_render_work();
+                s_render_work_next = V.frame + 300;
+            }
+        }
+        if (g_hazard_tracking ? hazard : S.pass_draws > 0 && selfsample) {
+            Scene::Rc dr = draw_rect(c, xm);
+            g_prof.split_self++;
+            if (s_profile_render_work) record_render_work(s_render_work_shader, *S.col, 0);
+            split_scene(&dr);
+        }
         else if (!S.area_full) {   /* pass limited to a sub-rectangle: a draw outside it needs a full-target pass */
             Scene::Rc dr = draw_rect(c, xm);
             if (dr.x0 < S.area.x0 || dr.y0 < S.area.y0 || dr.x1 > S.area.x1 || dr.y1 > S.area.y1) { g_prof.split_area++; split_scene(); }
