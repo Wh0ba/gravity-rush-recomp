@@ -8,6 +8,11 @@
   **Turnip flicker workaround** for [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
   Use it only if textures flicker with a custom Turnip driver. It can lower
   frame rate and takes effect on the next game launch.
+### Runtime
+
+- Fixed a fallback fiber stack leak that could exhaust the game's address
+  space and crash during long sessions. See
+  [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19).
 
 ### PC builder
 
