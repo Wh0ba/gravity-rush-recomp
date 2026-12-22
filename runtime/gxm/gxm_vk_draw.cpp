@@ -986,16 +986,31 @@ static VkDescriptorSet get_texture_set_slow(Ctx &c, Program *vprog, Program *fpr
     VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; ai.descriptorPool = sl.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &V.dsl1;
     VkDescriptorSet ds = VK_NULL_HANDLE;
     if (vkAllocateDescriptorSets(V.dev, &ai, &ds) != VK_SUCCESS) return VK_NULL_HANDLE;   /* pool exhausted: caller splits */
-    VkDescriptorImageInfo ii[33]; VkWriteDescriptorSet w[33];
+    VkDescriptorImageInfo ii[33];
     for (int i = 0; i < 32; i++) {
         ii[i] = { bs[i].samp, bs[i].view, bs[i].layout ? (VkImageLayout)bs[i].layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        w[i] = VkWriteDescriptorSet{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }; w[i].dstSet = ds; w[i].dstBinding = (uint32_t)i; w[i].descriptorCount = 1; w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i];
     }
-    uint32_t nw = 32;
+    VkWriteDescriptorSet w[3]{};
+    /* Consecutive sampler bindings share stage flags within each 16-binding range. */
+    for (uint32_t stage = 0; stage < 2; stage++) {
+        const uint32_t binding = stage * 16;
+        w[stage].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[stage].dstSet = ds;
+        w[stage].dstBinding = binding;
+        w[stage].descriptorCount = 16;
+        w[stage].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[stage].pImageInfo = &ii[binding];
+    }
+    uint32_t nw = 2;
     if (fetch) {
         ii[32] = { VK_NULL_HANDLE, S.att_view, VK_IMAGE_LAYOUT_GENERAL };
-        w[32] = VkWriteDescriptorSet{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }; w[32].dstSet = ds; w[32].dstBinding = 32; w[32].descriptorCount = 1; w[32].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; w[32].pImageInfo = &ii[32];
-        nw = 33;
+        w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[2].dstSet = ds;
+        w[2].dstBinding = 32;
+        w[2].descriptorCount = 1;
+        w[2].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+        w[2].pImageInfo = &ii[32];
+        nw++;
     }
     vkUpdateDescriptorSets(V.dev, nw, w, 0, nullptr);
     if (s_profile_render_work) s_desc_writes += nw;
