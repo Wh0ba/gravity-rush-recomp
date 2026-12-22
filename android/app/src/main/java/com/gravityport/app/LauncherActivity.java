@@ -60,6 +60,7 @@ public class LauncherActivity extends Activity {
     static final String PREFS = "gr_settings";
     static final String P_RATE = "framerate";
     static final String P_SCALE = "scale";
+    private static final String P_ANISOTROPY = "anisotropy";
     static final String P_STICK = "stick_x100";
     static final String P_PS4 = "ps4_controls";
     static final String P_PERF = "verbose_perf";
@@ -693,6 +694,22 @@ public class LauncherActivity extends Activity {
             }
         });
         col.addView(res);
+    }
+
+    private void addAnisotropySettings(LinearLayout col) {
+        col.addView(section("Anisotropic filtering"));
+        hint(col, "Sharpens textures viewed at an angle. Higher settings may reduce performance. If the game is running, quit and relaunch to apply changes.");
+        RadioGroup choices = new RadioGroup(this);
+        choices.setOrientation(RadioGroup.VERTICAL);
+        int current = prefs.getInt(P_ANISOTROPY, 0);
+        int[] levels = {0, 2, 4, 8, 16};
+        for (int level : levels) {
+            RadioButton choice = radio(level == 0 ? "Off" : level + "×", level);
+            choice.setOnClickListener(v -> prefs.edit().putInt(P_ANISOTROPY, level).apply());
+            choices.addView(choice);
+            if (current == level) choices.check(choice.getId());
+        }
+        col.addView(choices);
     }
 
     private void addTouchSettings(LinearLayout col) {

@@ -694,9 +694,11 @@ static VkSamplerAddressMode addr_mode(uint32_t m) {
     }
 }
 static VkSampler get_sampler(const TexInfo &t, uint32_t levels, bool linear_ok) {
+    const bool anisotropic = V.anisotropy > 1.0f && levels > 1 && linear_ok &&
+                             (t.minf & 1) && (t.magf & 1) && t.mipf;
     int bias = (int)lroundf(t.lod_bias * 8.0f) + 64; if (bias < 0) bias = 0; if (bias > 255) bias = 255;
     uint64_t key = (uint64_t)(t.minf & 1) | ((uint64_t)(t.magf & 1) << 1) | ((uint64_t)(t.mipf & 1) << 2) | ((uint64_t)t.u << 3) | ((uint64_t)t.v << 6) | ((uint64_t)bias << 9)
-                   | ((uint64_t)((uint32_t)t.lod_min & 15) << 17) | ((uint64_t)(levels & 15) << 21) | ((uint64_t)linear_ok << 25);
+                   | ((uint64_t)((uint32_t)t.lod_min & 15) << 17) | ((uint64_t)(levels & 15) << 21) | ((uint64_t)linear_ok << 25) | ((uint64_t)anisotropic << 26);
     auto it = s_samplers.find(key); if (it != s_samplers.end()) return it->second;
     VkSamplerCreateInfo si{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     si.minFilter = ((t.minf & 1) && linear_ok) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; si.magFilter = ((t.magf & 1) && linear_ok) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -705,6 +707,8 @@ static VkSampler get_sampler(const TexInfo &t, uint32_t levels, bool linear_ok) 
     si.mipLodBias = std::min((float)(bias - 64) / 8.0f, V.props.limits.maxSamplerLodBias);
     si.minLod = t.mipf ? std::min(t.lod_min, (float)(levels > 0 ? levels - 1 : 0)) : 0.0f; si.maxLod = (t.mipf && levels > 1) ? (float)(levels - 1) : 0.0f;
     if (!t.mipf) si.minLod = si.maxLod = 0.0f;
+    si.anisotropyEnable = anisotropic;
+    si.maxAnisotropy = anisotropic ? V.anisotropy : 1.0f;
     si.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     VkSampler s = VK_NULL_HANDLE; VKCHK(vkCreateSampler(V.dev, &si, nullptr, &s));
     s_samplers[key] = s; return s;
@@ -907,8 +911,9 @@ static Bound resolve_tex(const uint32_t cw[4], bool want_cube, bool *used_dummy)
     TexEntry *e = tex_get(t);
     if (!e) return b;
     if (used_dummy) *used_dummy = false;
-    b.view = e->view; b.samp = get_sampler(t, e->cube ? 1 : std::max(1u, t.mips), e->linear_ok);
-    if (t.type != GXM_TT_SWIZZLED && t.type != GXM_TT_CUBE && t.type != GXM_TT_SWIZZLED_ARB && t.type != GXM_TT_CUBE_ARB) b.samp = get_sampler(t, 1, e->linear_ok);
+    const bool mipmapped = !e->cube && (t.type == GXM_TT_SWIZZLED || t.type == GXM_TT_SWIZZLED_ARB);
+    b.view = e->view;
+    b.samp = get_sampler(t, mipmapped ? std::max(1u, t.mips) : 1, e->linear_ok);
     return b;
 }
 

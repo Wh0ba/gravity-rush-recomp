@@ -115,6 +115,7 @@ struct VkS {
     VkCommandPool pres_pool = VK_NULL_HANDLE; VkCommandBuffer pres_cb[PRESENT_CB_COUNT]; uint64_t pres_cb_serial[PRESENT_CB_COUNT]{}; int pres_cb_next = 0;
     uint64_t epoch = 1; uint64_t frame = 0;
     float scale = 2.0f;
+    float anisotropy = 1.0f;
     /* images / textures / misc registries (render thread only unless noted) */
     std::unordered_map<uint32_t, RImg *> colors, depths;
     std::unordered_map<uint32_t, std::pair<RImg *, int>> depth_by_addr;   /* guest address of depth/stencil data -> image, 0 depth 1 stencil */
