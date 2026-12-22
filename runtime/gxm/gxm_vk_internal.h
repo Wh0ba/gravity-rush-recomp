@@ -16,7 +16,7 @@ uint32_t gpu_find_type(uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPr
 
 /* ---- images owned by us (render targets, depth) ---- */
 struct Crop { uint32_t x0, y0, w, h; VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; uint64_t scene = 0; };
-struct DepthTap { VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED; uint64_t scene = 0; };
+struct DepthTap { VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED; uint64_t scene = 0, copied_generation = 0; };
 struct RImg {
     VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE, view2 = VK_NULL_HANDLE, view_srgb = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED;   /* view2: depth-only view for sampling */
     uint32_t w = 0, h = 0;            /* real (scaled) size */
@@ -27,6 +27,7 @@ struct RImg {
     bool depth = false, stencil = false;
     uint32_t gfmt = 0; uint32_t ggamma = 0;                /* GXM color format of the surface that created it */
     uint32_t vstride = 0;             /* surface row pitch in pixels (Vita) */
+    uint64_t depth_generation = 1;   /* bumped when an attachment pass completes */
     DepthTap taps[2];                 /* [0] depth, [1] stencil as color textures (copied on demand) */
     std::vector<Crop> crops;          /* sub-rect copies used when the game samples part of a surface as a texture */
     bool is_display = false;          /* passed to sceDisplaySetFrameBuf */

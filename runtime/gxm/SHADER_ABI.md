@@ -147,6 +147,7 @@ They are not checked in or built by CMake.
 * Uniform array layout inside a buffer follows `sceGxmSetUniformDataF`: element stride = components*size, padded to 8 bytes for float
   parameters / 4 bytes otherwise (arrays of vec3 therefore have a 16-byte stride); scalars occupy a full 32-bit word.
 * Env: `GR_SHADER_DIR`, `GXM_SCALE`/`GR_SCALE` (render scale, default 2), `GXM_ANISOTROPY` (0, 2, 4, 8, or 16; default 0), `GXM_VALIDATION=1`, `GXM_GPU=<index>`, `GXM_COLOR_LOAD=0` (don't load color at scene start).
+* `GXM_PROFILE_RENDER_WORK=1` logs descriptor cache hits and writes, plus self-sampling splits and color crop copies grouped by fragment shader and guest target dimensions, every 300 presented frames.
 
 ## 10. Framebuffer fetch (programmable blending) - implemented
 * Fragment modules with JSON `"fb_fetch": true` (runtime fallback if no JSON: GXP flag FRAGCOLOR_USED) declare
