@@ -2,25 +2,32 @@
 
 ## Unreleased
 
-### Android bootstrap
-
-- **Graphics → Advanced display options → GPU driver** has an opt-in
-  **Turnip flicker workaround** for [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
-  Use it only if textures flicker with a custom Turnip driver. It can lower
-  frame rate and takes effect on the next game launch.
-
-### Runtime
-
-- Fixed a fallback fiber stack leak that could exhaust the game's address
-  space and crash during long sessions. See
-  [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19).
-
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
   accepts `--compile-jobs N` to select 1 to 8 compiler workers with a
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
+
+## Android bootstrap 0.4.5
+
+Android version code: `26`.
+
+- Fixed a fallback fiber stack leak that could exhaust the game's address
+  space and crash during long sessions ([issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19)).
+  Boot and short gameplay passed on a Retroid Pocket 6 with the fix. The
+  original long-session crash has not been retested on the Honor X9c.
+- Added an opt-in **Turnip flicker workaround** under **Graphics → Advanced
+  display options → GPU driver** ([issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17)).
+  Enable it only if textures flicker with a custom Turnip driver. It can lower
+  frame rate and applies on the next game launch.
+
+Install over 0.4.4 without uninstalling or clearing app data. The game code
+and shader cache keys match 0.4.4. If you installed an [Adreno 650 diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test),
+download and install 0.4.5 manually. It can replace those prereleases in place,
+but may need to rebuild incompatible cache entries. This release does not
+include the experimental Adreno 650 switches or claim to fix the orange holes
+in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
 
 ## [Android bootstrap 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4) - 2026-12-20
 

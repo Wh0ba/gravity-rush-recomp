@@ -105,10 +105,12 @@ Install over the existing app with the same signing certificate to keep your
 game files, saves, settings, and imported drivers. Don't uninstall or clear
 app data.
 
-The launcher on `0.4.4-audio-test` won't offer the stable update. Download the
-[stable 0.4.4 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
-and install it manually over the test build. 0.4.4 reuses compatible game
-and shader caches from both 0.4.3 and the test build.
+To leave `0.4.4-audio-test` or an Adreno 650 diagnostic, download the
+[stable 0.4.5 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5)
+and install it manually over the test build. Don't uninstall or clear app
+data. 0.4.5 has version code `26` and reuses compatible game and shader
+caches. If a diagnostic used different cache keys, **Prepare game** rebuilds
+the incompatible parts.
 
 Starting with **0.4.1**, if an installed build is missing or incompatible,
 the launcher opens **Prepare game** even if **Go straight to the game** is on.
@@ -353,13 +355,49 @@ installed app data.
 | Compiled build ZIP rejected | Use a compatible export or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
 | Stutter, low frame rate, or flicker | Try **30 fps**, **1× internal resolution**, and **System driver** with the overlay off. Change one setting at a time when comparing runs. |
 | Textures flicker with Turnip | [Try the Turnip flicker workaround](#try-the-turnip-flicker-workaround). |
-| Repeated audio crackling | [Update to 0.4.4](#update-in-place). If it still happens, use **Share Log** and report the device, audio output, and scene in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12). |
-| Crash after extended play | [Share diagnostics from that run](#share-diagnostics-after-the-game-closes) before relaunching. On 0.4.4, an `EntityQueue` fiber with `stack 00000000` near the end of the log matches the guest memory exhaustion reported in [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19). This is separate from the Turnip flicker issue. |
+| Repeated audio crackling | [Update to 0.4.4 or later](#update-in-place). If it still happens, use **Share Log** and report the device, audio output, and scene in [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12). |
+| Crash after extended play | [Update to 0.4.5 or later](#update-in-place) for the fallback fiber stack fix. On 0.4.4, an `EntityQueue` fiber with `stack 00000000` near the end of the log matches [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19). If the crash recurs, [share diagnostics from that run](#share-diagnostics-after-the-game-closes) before relaunching. |
 | Black screen or crash | If you're using a custom driver, switch back to **System driver** and retry at **30 fps, 1×**. If a Pixel 7 still fails on System, [try MaliSX2](#try-malisx2-on-pixel-7). An [RG556 reporter](https://github.com/notquite28/gravity-rush-recomp/issues/12#issuecomment-7884790272) got past a system-driver loading crash with MaliSX2 0.7.1. If the game was building rather than running, save the exact error. |
 | In-game menu is missing | See [how to open the menu on your version](#open-the-in-game-menu). If on-screen controls are hidden, use **Back**. |
 | Game text is in the wrong language | Starting with **0.4.1**, open **App & help → Game language**, choose a language, and relaunch the game. **Device language** follows Android's primary language and falls back to US English if unsupported. Leave the imported `args.txt` unchanged. An advanced `GR_LANG` override in `gr_env.txt` takes precedence over the launcher. |
 | Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |
 | Can't find a shared log or CSV | **0.4.0 and later** save a copy in **Downloads → Gravity Rush Diagnostics** when you choose to share it. **Off** and **Minimal** don't record a CSV in the regular build. On **0.3.9**, sharing hands the file to another app without saving a Downloads copy. |
+
+### FAQ: known fixes and workarounds
+
+**Music is missing, or the sound crackles. Which version fixes it?**
+Background music was restored in 0.4.3
+([issue #11](https://github.com/notquite28/gravity-rush-recomp/issues/11)).
+0.4.4 fixed repeated audio crackling
+([issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12)).
+If crackling persists on a current build, share a log and note your device,
+audio output, and scene. An RG556 loading crash on the system Vulkan driver
+was a separate problem; the reporter got past it with MaliSX2 0.7.1.
+
+**Why did the game crash after about 45 minutes?**
+On 0.4.4, an `EntityQueue` line with `stack 00000000` matches the fallback
+fiber stack leak in [issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19).
+Upgrade to 0.4.5 or later. A short Retroid playtest passed with the fix, but
+the original long-session crash has not been retested on the Honor X9c.
+
+**The opening plays too fast at 60 fps. Is that fixed?**
+Bootstrap 0.3.8 corrected the two measured opening camera sequences. On
+0.3.7 or earlier, use 30 fps for original opening timing. The
+[comparison](meta/fps60_status.md#retroid-replay-opening-timing-fixed-at-60-fps)
+does not cover every cutscene or gameplay physics.
+
+**Does the Turnip flicker switch fix the orange holes on Adreno 650?**
+No confirmed fix for the holes. The 0.4.5 switch is an opt-in workaround for
+[flickering textures or UI](https://github.com/notquite28/gravity-rush-recomp/issues/17)
+and can lower frame rate. The [separate A650 diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
+has additional tests for the holes in
+[issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
+
+**Why didn't Continue load my imported checkpoint?**
+Use **Choose a save** in the launcher, select the checkpoint, then use
+**Continue** in the game. The current picker shows checkpoint details when
+available. Import installs one checkpoint; it does not merge multiple save
+slots. See [save transfer](#import-and-export-saves).
 
 ### Try the Turnip flicker workaround
 
