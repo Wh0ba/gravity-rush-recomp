@@ -82,6 +82,7 @@ struct RenderWorkGroup {
 };
 static std::vector<RenderWorkGroup> s_render_work;
 static bool s_profile_render_work = false;
+static uint64_t s_depth_copies[2]{}, s_depth_unchanged[2]{};
 static uint64_t s_render_work_shader = 0, s_render_work_next = 0, s_render_work_other = 0;
 static uint64_t s_desc_memo = 0, s_desc_quick = 0, s_desc_resolved = 0, s_desc_writes = 0;
 
@@ -110,6 +111,9 @@ static void report_render_work() {
              (unsigned long long)s_desc_memo, (unsigned long long)s_desc_quick,
              (unsigned long long)s_desc_resolved, (unsigned long long)s_desc_writes,
              (unsigned long long)s_render_work_other);
+    GXM_LOGI("depth copy work: depth=%llu unchanged=%llu stencil=%llu unchanged=%llu",
+             (unsigned long long)s_depth_copies[0], (unsigned long long)s_depth_unchanged[0],
+             (unsigned long long)s_depth_copies[1], (unsigned long long)s_depth_unchanged[1]);
     for (const auto &group : s_render_work) {
         GXM_LOGI("render work: shader=%016llx target=%ux%u splits=%llu copies=%llu bytes=%llu",
                  (unsigned long long)group.shader, group.width, group.height,
@@ -118,6 +122,7 @@ static void report_render_work() {
     }
     s_render_work.clear();
     s_desc_memo = s_desc_quick = s_desc_resolved = s_desc_writes = s_render_work_other = 0;
+    s_depth_copies[0] = s_depth_copies[1] = s_depth_unchanged[0] = s_depth_unchanged[1] = 0;
 }
 
 uint64_t fnv(const void *p, size_t n, uint64_t h = 1469598103934665603ull) {
@@ -162,6 +167,7 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 /* hooks used by gxm_vk_core.cpp                                                                     */
 void vkd_init() {
     s_profile_render_work = env_flag("GXM_PROFILE_RENDER_WORK", false);
+    s_depth_copies[0] = s_depth_copies[1] = s_depth_unchanged[0] = s_depth_unchanged[1] = 0;
     s_render_work_next = 0;
     s_render_work.clear();
     s_desc_memo = s_desc_quick = s_desc_resolved = s_desc_writes = s_render_work_other = 0;
@@ -591,6 +597,7 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
     S.vis_resume = final_scene ? -1 : S.vis_cur;   /* a test cut by a mid-scene split continues in the next piece */
     if (S.vis_cur >= 0) { if (S.vis.back().q != ~0u) vkCmdEndQuery(sl.cb, sl.qpool, (uint32_t)(S.vis.back().q)); S.vis_cur = -1; }
     vkCmdEndRenderPass(sl.cb);
+    if (s_profile_render_work && S.dep) ++S.dep->depth_generation;
     if (final_scene && !S.dsamp.empty()) {   /* depth images sampled directly in this scene go back to the attachment layout the render passes expect */
         std::vector<VkImageMemoryBarrier> bb;
         for (RImg *r : S.dsamp) {
@@ -857,6 +864,11 @@ static VkImageView get_depth_tap(RImg *r, int which, uint32_t swz, VkImageLayout
     if (tp.scene != S.scene_id) {
         uint64_t off; uint8_t *p = vkc_ring_alloc((uint64_t)r->w * r->h * bpp, 16, &off);
         if (!p) return VK_NULL_HANDLE;
+        if (s_profile_render_work) {
+            ++s_depth_copies[which];
+            if (tp.copied_generation == r->depth_generation) ++s_depth_unchanged[which];
+            tp.copied_generation = r->depth_generation;
+        }
         tp.scene = S.scene_id; g_prof.tap_n++; g_prof.tap_kb += (uint64_t)r->w * r->h * bpp / 1024;
         if (V.mali_diag) g_prof.mali.tap_copies[which].fetch_add(1, std::memory_order_relaxed);
         const VkImageAspectFlags all = VK_IMAGE_ASPECT_DEPTH_BIT | (r->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0), one = which ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
