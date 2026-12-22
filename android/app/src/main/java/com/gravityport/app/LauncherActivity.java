@@ -698,7 +698,7 @@ public class LauncherActivity extends Activity {
 
     private void addAnisotropySettings(LinearLayout col) {
         col.addView(section("Anisotropic filtering"));
-        hint(col, "Sharpens textures viewed at an angle. Higher settings may reduce performance. Applies on your next Play.");
+        hint(col, "Sharpens textures viewed at an angle. Higher settings may reduce performance. If the game is running, quit and relaunch to apply changes.");
         RadioGroup choices = new RadioGroup(this);
         choices.setOrientation(RadioGroup.VERTICAL);
         int current = prefs.getInt(P_ANISOTROPY, 0);
