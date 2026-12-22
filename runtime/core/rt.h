@@ -41,16 +41,21 @@ void     mem_decommit(uint32_t addr, uint32_t size);
 bool     mem_is_committed(uint32_t addr);
 
 /* range allocator for a guest region (memblocks, stacks) */
-uint32_t mem_region_alloc(int region, uint32_t size, uint32_t align);  /* 0=user, 1=cdram */
+typedef enum { MEM_BLOCK, MEM_THREAD_STACK, MEM_FIBER_STACK, MEM_LIBC_HEAP, MEM_USE_COUNT } MemRegionUse;
+uint32_t mem_region_alloc_impl(int region, uint32_t size, uint32_t align, MemRegionUse use, const char *caller);
+#define mem_region_alloc(region, size, align, use) mem_region_alloc_impl(region, size, align, use, __func__)
 void     mem_region_free(uint32_t addr);
+void     mem_log_stats(void);
 
 /* ---------------- guest heap (in-band allocator over a guest range) ---------------- */
 typedef struct GHeap GHeap;
 GHeap   *gheap_create(uint32_t base, uint32_t size, const char *name);
 void     gheap_destroy(GHeap *h);
-uint32_t gheap_alloc(GHeap *h, uint32_t size, uint32_t align);
+uint32_t gheap_alloc_impl(GHeap *h, uint32_t size, uint32_t align, const char *caller);
+#define gheap_alloc(heap, size, align) gheap_alloc_impl(heap, size, align, __func__)
 void     gheap_free(GHeap *h, uint32_t p);
-uint32_t gheap_realloc(GHeap *h, uint32_t p, uint32_t size);
+uint32_t gheap_realloc_impl(GHeap *h, uint32_t p, uint32_t size, const char *caller);
+#define gheap_realloc(heap, ptr, size) gheap_realloc_impl(heap, ptr, size, __func__)
 uint32_t gheap_usable(GHeap *h, uint32_t p);
 void     gheap_stats(GHeap *h, uint32_t *total, uint32_t *used, uint32_t *max_free);
 bool     gheap_owns(GHeap *h, uint32_t p);

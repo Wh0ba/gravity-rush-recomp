@@ -16,7 +16,7 @@ static GHeap *g_libc_heap;
 
 uint32_t libc_heap_init(void) {
     uint32_t size = g_eboot.libc_heap_size ? g_eboot.libc_heap_size : (64u << 20);
-    uint32_t base = mem_region_alloc(0, size, 0x10000);
+    uint32_t base = mem_region_alloc(0, size, 0x10000, MEM_LIBC_HEAP);
     g_libc_heap = gheap_create(base, size, "libc");
     RT_LOGI("libc: heap %08x size %u MB", base, size >> 20);
     return base;

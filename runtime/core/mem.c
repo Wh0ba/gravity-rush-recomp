@@ -74,13 +74,23 @@ void mem_decommit(uint32_t addr, uint32_t size) {
 bool mem_is_committed(uint32_t addr) { return g_committed && g_committed[addr >> 12]; }
 
 /* ---------------- region allocator (first fit over a sorted list) ---------------- */
-typedef struct RBlock { uint32_t addr, size; struct RBlock *next; } RBlock;
-static struct { uint32_t base, size; RBlock *head; } g_regions[2] = {
-    { GMAP_USER_BASE, GMAP_USER_SIZE, NULL },
-    { GMAP_CDRAM_BASE, GMAP_CDRAM_SIZE, NULL },
+typedef struct RBlock { uint32_t addr, size; MemRegionUse use; struct RBlock *next; } RBlock;
+static struct {
+    uint32_t base, size;
+    RBlock *head;
+    uint64_t memblocks_allocated, memblocks_freed;
+} g_regions[2] = {
+    { .base = GMAP_USER_BASE, .size = GMAP_USER_SIZE },
+    { .base = GMAP_CDRAM_BASE, .size = GMAP_CDRAM_SIZE },
 };
 
-uint32_t mem_region_alloc(int region, uint32_t size, uint32_t align) {
+static uint32_t allocation_guest_lr(void) {
+    GuestCtx *ctx = rt_current_ctx();
+    return ctx ? ctx->r[14] : 0;
+}
+
+uint32_t mem_region_alloc_impl(int region, uint32_t size, uint32_t align, MemRegionUse use, const char *caller) {
+    uint32_t requested = size;
     if (align < PAGE) align = PAGE;
     size = (size + PAGE - 1) & ~(PAGE - 1);
     pthread_mutex_lock(&g_mem_lock);
@@ -98,11 +108,25 @@ uint32_t mem_region_alloc(int region, uint32_t size, uint32_t align) {
     }
     if (found) {
         RBlock *b = (RBlock *)malloc(sizeof *b);
-        b->addr = found; b->size = size; b->next = *pp; *pp = b;
+        if (b) {
+            b->addr = found; b->size = size; b->use = use; b->next = *pp; *pp = b;
+            if (use == MEM_BLOCK) g_regions[region].memblocks_allocated++;
+        } else {
+            found = 0;
+        }
     }
     pthread_mutex_unlock(&g_mem_lock);
-    if (!found) { RT_LOGE("mem: region %d out of space (size %x)", region, size); return 0; }
-    mem_commit(found, size);
+    if (!found) {
+        RT_LOGE("MEM allocation failed: region=%d size=%u align=%u caller=%s guest_lr=%08x",
+                region, requested, align, caller, allocation_guest_lr());
+        return 0;
+    }
+    if (!mem_commit(found, size)) {
+        mem_region_free(found);
+        RT_LOGE("MEM commit failed: region=%d size=%u align=%u caller=%s guest_lr=%08x",
+                region, requested, align, caller, allocation_guest_lr());
+        return 0;
+    }
     memset(g_mem + found, 0, size);
     return found;
 }
@@ -111,7 +135,12 @@ void mem_region_free(uint32_t addr) {
     pthread_mutex_lock(&g_mem_lock);
     for (int r = 0; r < 2; r++)
         for (RBlock **pp = &g_regions[r].head; *pp; pp = &(*pp)->next)
-            if ((*pp)->addr == addr) { RBlock *b = *pp; *pp = b->next; free(b); goto done; }
+            if ((*pp)->addr == addr) {
+                RBlock *b = *pp; *pp = b->next;
+                if (b->use == MEM_BLOCK) g_regions[r].memblocks_freed++;
+                free(b);
+                goto done;
+            }
 done:
     pthread_mutex_unlock(&g_mem_lock);
 }
@@ -129,7 +158,10 @@ struct GHeap {
     uint32_t bins[NBINS];      /* guest addr of first free chunk (0 = empty) */
     uint32_t used, peak;
     char name[32];
+    struct GHeap *next;
 };
+static pthread_mutex_t g_heaps_lock = PTHREAD_MUTEX_INITIALIZER;
+static GHeap *g_heaps;
 #define CH_SIZE(a)   (rt_r32_h(a + 4) & ~7u)
 #define MINCHUNK 16u
 
@@ -158,21 +190,43 @@ static void bin_remove(GHeap *h, uint32_t ch) {
 static void set_hdr(uint32_t ch, uint32_t size, uint32_t flags) { rt_w32_h(ch + 4, size | flags); }
 
 GHeap *gheap_create(uint32_t base, uint32_t size, const char *name) {
+    const char *label = name ? name : "heap";
+    uint64_t start = ((uint64_t)base + 7) & ~7ull;
+    uint64_t end = ((uint64_t)base + size) & ~7ull;
     GHeap *h = (GHeap *)calloc(1, sizeof *h);
+    if (!h || !base || end < start + MINCHUNK + 8u || end > UINT32_MAX
+            || !mem_commit(base, size)) {
+        RT_LOGE("MEM heap creation failed: heap=%s base=%08x size=%u guest_lr=%08x",
+                label, base, size, allocation_guest_lr());
+        free(h);
+        return NULL;
+    }
     pthread_mutex_init(&h->lock, NULL);
-    snprintf(h->name, sizeof h->name, "%s", name ? name : "heap");
-    uint32_t b = (base + 7) & ~7u;
-    uint32_t e = (base + size) & ~7u;
-    mem_commit(base, size);
+    snprintf(h->name, sizeof h->name, "%s", label);
+    uint32_t b = (uint32_t)start;
+    uint32_t e = (uint32_t)end;
     h->base = b; h->end = e - 8;              /* sentinel chunk header at end (size 0, in use) */
     uint32_t sz = h->end - b;
     rt_w32_h(b, 0);
     set_hdr(b, sz, 2);                        /* free, prev "in use" (no prev) */
     rt_w32_h(h->end, sz); set_hdr(h->end, 0, 1);
     bin_insert(h, b);
+    pthread_mutex_lock(&g_heaps_lock);
+    h->next = g_heaps;
+    g_heaps = h;
+    pthread_mutex_unlock(&g_heaps_lock);
     return h;
 }
-void gheap_destroy(GHeap *h) { if (h) { pthread_mutex_destroy(&h->lock); free(h); } }
+void gheap_destroy(GHeap *h) {
+    if (!h) return;
+    pthread_mutex_lock(&g_heaps_lock);
+    GHeap **link = &g_heaps;
+    while (*link != h) link = &(*link)->next;
+    *link = h->next;
+    pthread_mutex_unlock(&g_heaps_lock);
+    pthread_mutex_destroy(&h->lock);
+    free(h);
+}
 bool gheap_owns(GHeap *h, uint32_t p) { return h && p >= h->base && p < h->end; }
 
 static uint32_t take_chunk(GHeap *h, uint32_t need) {
@@ -214,8 +268,12 @@ static void free_chunk(GHeap *h, uint32_t ch) {
     bin_insert(h, ch);
 }
 
-uint32_t gheap_alloc(GHeap *h, uint32_t size, uint32_t align) {
-    if (!h) return 0;
+uint32_t gheap_alloc_impl(GHeap *h, uint32_t size, uint32_t align, const char *caller) {
+    if (!h) {
+        RT_LOGE("MEM heap allocation failed: heap=unavailable size=%u align=%u caller=%s guest_lr=%08x",
+                size, align, caller, allocation_guest_lr());
+        return 0;
+    }
     if (align < 8) align = 8;
     uint32_t need = (size + 8 + 7) & ~7u;
     if (need < MINCHUNK) need = MINCHUNK;
@@ -256,8 +314,11 @@ uint32_t gheap_alloc(GHeap *h, uint32_t size, uint32_t align) {
         if (h->used > h->peak) h->peak = h->used;
         r = ch + 8;
     }
+    if (!r) {
+        RT_LOGE("MEM heap allocation failed: heap=%s base=%08x size=%u align=%u used=%u caller=%s guest_lr=%08x",
+                h->name, h->base, size, align, h->used, caller, allocation_guest_lr());
+    }
     pthread_mutex_unlock(&h->lock);
-    if (!r) { static unsigned oom_n; if (oom_n++ < 8 || (oom_n & 1023) == 0) RT_LOGW("gheap %s: out of memory (size %u align %u, used %u) [#%u]", h->name, size, align, h->used, oom_n); }
     return r;
 }
 
@@ -272,27 +333,75 @@ void gheap_free(GHeap *h, uint32_t p) {
 
 uint32_t gheap_usable(GHeap *h, uint32_t p) { (void)h; return p ? CH_SIZE(p - 8) - 8 : 0; }
 
-uint32_t gheap_realloc(GHeap *h, uint32_t p, uint32_t size) {
-    if (!p) return gheap_alloc(h, size, 8);
+uint32_t gheap_realloc_impl(GHeap *h, uint32_t p, uint32_t size, const char *caller) {
+    if (!p || !h) return gheap_alloc_impl(h, size, 8, caller);
     if (!size) { gheap_free(h, p); return 0; }
     uint32_t old = gheap_usable(h, p);
     if (old >= size) return p;
-    uint32_t np = gheap_alloc(h, size, 8);
+    uint32_t np = gheap_alloc_impl(h, size, 8, caller);
     if (!np) return 0;
     memcpy(g_mem + np, g_mem + p, old);
     gheap_free(h, p);
     return np;
 }
 
-void gheap_stats(GHeap *h, uint32_t *total, uint32_t *used, uint32_t *max_free) {
-    pthread_mutex_lock(&h->lock);
-    uint32_t mf = 0;
+static uint32_t largest_free_chunk(GHeap *h) {
+    uint32_t largest = 0;
     for (int b = 0; b < NBINS; b++)
-        for (uint32_t ch = h->bins[b]; ch; ch = rt_r32_h(ch + 8)) if (CH_SIZE(ch) > mf) mf = CH_SIZE(ch);
+        for (uint32_t ch = h->bins[b]; ch; ch = rt_r32_h(ch + 8))
+            if (CH_SIZE(ch) > largest) largest = CH_SIZE(ch);
+    return largest;
+}
+
+void gheap_stats(GHeap *h, uint32_t *total, uint32_t *used, uint32_t *max_free) {
+    if (!h) {
+        if (total) *total = 0;
+        if (used) *used = 0;
+        if (max_free) *max_free = 0;
+        return;
+    }
+    pthread_mutex_lock(&h->lock);
     if (total) *total = h->end - h->base;
     if (used) *used = h->used;
-    if (max_free) *max_free = mf;
+    if (max_free) *max_free = largest_free_chunk(h);
     pthread_mutex_unlock(&h->lock);
+}
+
+void mem_log_stats(void) {
+    for (int region = 0; region < 2; region++) {
+        uint32_t bytes[MEM_USE_COUNT] = {0}, count[MEM_USE_COUNT] = {0};
+        pthread_mutex_lock(&g_mem_lock);
+        uint32_t cursor = g_regions[region].base;
+        uint32_t end = cursor + g_regions[region].size;
+        uint32_t free_bytes = 0, largest = 0;
+        for (RBlock *b = g_regions[region].head; b; b = b->next) {
+            uint32_t gap = b->addr - cursor;
+            free_bytes += gap;
+            if (gap > largest) largest = gap;
+            cursor = b->addr + b->size;
+            bytes[b->use] += b->size;
+            count[b->use]++;
+        }
+        uint32_t tail = end - cursor;
+        free_bytes += tail;
+        if (tail > largest) largest = tail;
+        uint64_t allocated = g_regions[region].memblocks_allocated, freed = g_regions[region].memblocks_freed;
+        pthread_mutex_unlock(&g_mem_lock);
+        RT_LOGI("MEM region=%s free=%u largest_gap=%u memblock_bytes=%u memblock_count=%u memblocks_allocated=%llu memblocks_freed=%llu thread_stack_bytes=%u thread_stacks=%u fiber_stack_bytes=%u fiber_stacks=%u libc_reserved=%u",
+                region == 0 ? "user" : "cdram", free_bytes, largest, bytes[MEM_BLOCK], count[MEM_BLOCK],
+                (unsigned long long)allocated, (unsigned long long)freed, bytes[MEM_THREAD_STACK],
+                count[MEM_THREAD_STACK], bytes[MEM_FIBER_STACK], count[MEM_FIBER_STACK], bytes[MEM_LIBC_HEAP]);
+    }
+    pthread_mutex_lock(&g_heaps_lock);
+    for (GHeap *h = g_heaps; h; h = h->next) {
+        pthread_mutex_lock(&h->lock);
+        uint32_t total = h->end - h->base, used = h->used, peak = h->peak;
+        uint32_t largest = largest_free_chunk(h);
+        pthread_mutex_unlock(&h->lock);
+        RT_LOGI("MEM heap=%s base=%08x total=%u used=%u peak=%u largest_free=%u",
+                h->name, h->base, total, used, peak, largest);
+    }
+    pthread_mutex_unlock(&g_heaps_lock);
 }
 
 /* ---------------- runtime-internal guest heap ---------------- */

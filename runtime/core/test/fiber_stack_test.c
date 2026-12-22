@@ -132,25 +132,25 @@ uint32_t rt_call_guest(GuestCtx *ctx, uint32_t addr, int nargs, ...) {
 static void test_reuse(void) {
     assert(initialize(OBJECT, 0) == 0);
     for (unsigned i = 0; i < 4000; ++i) assert(initialize(OBJECT, 0) == 0);
-    uint32_t probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    uint32_t probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == GMAP_USER_BASE + STACK_SIZE);
     mem_region_free(probe);
 
     assert(run(OBJECT) == 0);
     assert(finalize(OBJECT) == 0);
     assert(finalize(OBJECT) == 0x80590002);
-    probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == GMAP_USER_BASE);
     mem_region_free(probe);
 
     assert(initialize(OBJECT, 0) == 0);
-    uint32_t supplied = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    uint32_t supplied = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(supplied == GMAP_USER_BASE + STACK_SIZE);
     assert(initialize(OBJECT, supplied) == 0);
-    probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == GMAP_USER_BASE);
     assert(finalize(OBJECT) == 0);
-    uint32_t next = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    uint32_t next = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(next == supplied + STACK_SIZE);
     mem_region_free(next);
     mem_region_free(probe);
@@ -162,7 +162,7 @@ static void test_subrange(void) {
     uint32_t size = STACK_SIZE / 2;
     assert(initialize(STACK_ALIAS, 0) == 0);
     assert(initialize_range(STACK_ALIAS, subrange, size) == 0);
-    uint32_t probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    uint32_t probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == base + STACK_SIZE);
     mem_region_free(probe);
 
@@ -172,7 +172,7 @@ static void test_subrange(void) {
     expected_alias_sp = subrange + size;
     assert(run(STACK_ALIAS) == 0);
     assert(finalize(STACK_ALIAS) == 0);
-    probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == base);
     mem_region_free(probe);
 
@@ -182,20 +182,20 @@ static void test_subrange(void) {
     expected_alias_sp = base + STACK_SIZE;
     assert(run(STACK_ALIAS) == 0);
     assert(finalize(STACK_ALIAS) == 0);
-    probe = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    probe = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(probe == base);
     mem_region_free(probe);
 }
 
 static void test_oom(void) {
-    uint32_t supplied = mem_region_alloc(0, STACK_SIZE, 0x1000);
+    uint32_t supplied = mem_region_alloc(0, STACK_SIZE, 0x1000, MEM_BLOCK);
     assert(supplied == GMAP_USER_BASE);
     assert(initialize(OOM_EXISTING, supplied) == 0);
 
     /* Leave 60 KiB gaps so the real allocator fails without backing the whole window. */
     uint32_t first = supplied + STACK_SIZE, end = GMAP_USER_BASE + GMAP_USER_SIZE;
     for (uint32_t addr = first; addr < end; addr += STACK_SIZE)
-        assert(mem_region_alloc(0, 0x1000, STACK_SIZE) == addr);
+        assert(mem_region_alloc(0, 0x1000, STACK_SIZE, MEM_BLOCK) == addr);
 
     guest.mem[OOM_NEW] = 0xa5;
     assert(initialize(OOM_NEW, 0) == SCE_KERNEL_ERROR_NO_MEMORY);

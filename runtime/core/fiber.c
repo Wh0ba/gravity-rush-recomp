@@ -132,7 +132,7 @@ static void fb_Initialize(GuestCtx *c) {
     uint32_t fallback = f->fallback_stack;
     if (!stack || !size) {
         size = FALLBACK_STACK_SIZE;
-        stack = fallback ? fallback : mem_region_alloc(0, size, 0x1000);
+        stack = fallback ? fallback : mem_region_alloc(0, size, 0x1000, MEM_FIBER_STACK);
         if (!stack) {
             if (!*link) free(f);
             pthread_mutex_unlock(&g_fiber_lock);
