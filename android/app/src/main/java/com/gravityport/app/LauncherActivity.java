@@ -60,6 +60,7 @@ public class LauncherActivity extends Activity {
     static final String PREFS = "gr_settings";
     static final String P_RATE = "framerate";
     static final String P_SCALE = "scale";
+    private static final String P_ANISOTROPY = "anisotropy";
     static final String P_STICK = "stick_x100";
     static final String P_PS4 = "ps4_controls";
     static final String P_PERF = "verbose_perf";
@@ -696,6 +697,22 @@ public class LauncherActivity extends Activity {
         col.addView(res);
     }
 
+    private void addAnisotropySettings(LinearLayout col) {
+        col.addView(section("Anisotropic filtering"));
+        hint(col, "Sharpens textures viewed at an angle. Higher settings may reduce performance. Applies on your next Play.");
+        RadioGroup choices = new RadioGroup(this);
+        choices.setOrientation(RadioGroup.VERTICAL);
+        int current = prefs.getInt(P_ANISOTROPY, 0);
+        int[] levels = {0, 2, 4, 8, 16};
+        for (int level : levels) {
+            RadioButton choice = radio(level == 0 ? "Off" : level + "×", level);
+            choice.setOnClickListener(v -> prefs.edit().putInt(P_ANISOTROPY, level).apply());
+            choices.addView(choice);
+            if (current == level) choices.check(choice.getId());
+        }
+        col.addView(choices);
+    }
+
     private void addTouchSettings(LinearLayout col) {
         col.addView(section("On-screen touch controls"));
         RadioGroup tc = new RadioGroup(this);
@@ -757,6 +774,7 @@ public class LauncherActivity extends Activity {
 
         addFrameRateSettings(card(col));
         addResolutionSettings(card(col));
+        addAnisotropySettings(card(col));
         LinearLayout startup = card(col);
         startup.addView(section("Startup"));
         startup.addView(toggle("Skip startup screens", P_SKIP_STARTUP_SPLASHES, false));
@@ -1514,6 +1532,7 @@ public class LauncherActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder("# written by the launcher settings screen; gr_env.txt overrides these\n");
         sb.append(String.format(Locale.US, "GR_SCALE=%.2f\n", prefs.getFloat(P_SCALE, 2.0f)));
+        sb.append("GXM_ANISOTROPY=").append(prefs.getInt(P_ANISOTROPY, 0)).append('\n');
         sb.append(String.format(Locale.US, "GR_STICK_MULT=%.2f\n", prefs.getInt(P_STICK, 140) / 100f));
         sb.append(String.format(Locale.US, "GR_SLIDE_STEER=%.2f\n", prefs.getInt(P_STEER, 0) / 100f));
         sb.append(String.format(Locale.US, "GR_SLIDE_TILT_DEG=%d\n", prefs.getInt(P_TILT, 35)));
