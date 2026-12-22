@@ -730,6 +730,12 @@ bool vk_init(const SceGxmInitParamsHost &p) {
     }
     VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
     if (!create_instance() || !create_device(driver)) return false;
+    const char *af = getenv("GXM_ANISOTROPY");
+    int requested_af = af ? atoi(af) : 0;
+    if (requested_af != 2 && requested_af != 4 && requested_af != 8 && requested_af != 16) requested_af = 0;
+    V.anisotropy = requested_af && V.feats.samplerAnisotropy
+        ? std::min(static_cast<float>(requested_af), V.props.limits.maxSamplerAnisotropy) : 1.0f;
+    GXM_LOGI("anisotropic filtering: requested %dx, effective %.1fx (1x = off)", requested_af, V.anisotropy);
     create_layouts_and_ring();
     create_dummies();
     extern void vkd_init();
