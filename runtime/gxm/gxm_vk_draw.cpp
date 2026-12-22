@@ -108,6 +108,7 @@ bool g_no_ub_extent = getenv("GXM_NO_UB_EXTENT") != nullptr;   /* debug: ignore 
 bool g_depth_direct = true;   /* GXM_DEPTH_COPY: copy depth textures through the ring */
 bool g_hazard_tracking = false;
 static bool s_reuse_bloom_crops = false;
+static std::atomic<int> s_requested_bloom_mode{-1};
 int g_ub_late = 0;   /* GXM_UB_LATE=1: count uniform buffers whose guest memory changed between the draw and the end of the pass; =2: also re-upload them (GPU-time read, as on the Vita) */
 bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sampling split only cover the rectangle of the draw that caused it (cheaper load/store on tilers) */
 #define TRACE(...) do { if (g_trace) rt_log(RT_LOG_INFO, "GXMT: " __VA_ARGS__); } while (0)
@@ -116,8 +117,21 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 
 /* ================================================================================================ */
 /* hooks used by gxm_vk_core.cpp                                                                     */
+extern "C" bool gxm_bloom_optimization() {
+    int requested = s_requested_bloom_mode.load(std::memory_order_relaxed);
+    return requested >= 0 ? requested != 0 : env_flag("GXM_REUSE_BLOOM_CROPS", false);
+}
+
+extern "C" void gxm_set_bloom_optimization(bool enabled) {
+    s_requested_bloom_mode.store(enabled ? 1 : 0, std::memory_order_relaxed);
+}
+
 void vkd_init() {
-    s_reuse_bloom_crops = env_flag("GXM_REUSE_BLOOM_CROPS", false);
+    int unset = -1;
+    s_requested_bloom_mode.compare_exchange_strong(unset, env_flag("GXM_REUSE_BLOOM_CROPS", false),
+                                                  std::memory_order_relaxed);
+    s_reuse_bloom_crops = gxm_bloom_optimization();
+    GXM_LOGI("bloom optimization: %s", s_reuse_bloom_crops ? "on" : "off");
     g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
     g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
     g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
@@ -514,6 +528,14 @@ static double wide_now() { return rt_time_us() / 1000000.0; }
 static bool wide_ui_screen() { double t = wide_now(); return t - g_comic_t < WIDE_UI_HOLD || t - g_cap_t < WIDE_UI_HOLD; }
 bool vk_begin_scene_impl(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync) {
     if (!V.dev) return false;
+    const bool reuse = gxm_bloom_optimization();
+    if (reuse != s_reuse_bloom_crops) {
+        for (auto &entry : V.colors) {
+            for (auto &crop : entry.second->crops) crop.source_scene = 0;
+        }
+        s_reuse_bloom_crops = reuse;
+        GXM_LOGI("bloom optimization: %s", reuse ? "on" : "off");
+    }
     if (cd.width == 960 && cd.height == 544 && cd.data == 0x71400000u) g_comic_t = wide_now();
     if (cd.data == 0x70000000u || cd.data == 0x70140000u || cd.data == 0x70280000u) { extern void gxm_debug_dump_targets(uint64_t); gxm_debug_dump_targets(V.frame); }   /* debug: dump when the final (display) scene starts */
     S = Scene();
