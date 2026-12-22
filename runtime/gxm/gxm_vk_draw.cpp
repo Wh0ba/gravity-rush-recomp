@@ -580,14 +580,7 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
     if (reuse_bloom_crops(*S.col)) {
         /* The render area bounds writes by draws as well as attachment load/store operations. */
         for (auto &crop : S.col->crops) {
-            if (crop.source_scene != S.scene_id) continue;
-            const auto &rect = crop.source_rect;
-            const int32_t x1 = rect.offset.x + (int32_t)rect.extent.width;
-            const int32_t y1 = rect.offset.y + (int32_t)rect.extent.height;
-            if (S.area_full || (rect.offset.x < S.area.x1 && S.area.x0 < x1 &&
-                                rect.offset.y < S.area.y1 && S.area.y0 < y1)) {
-                crop.source_scene = 0;
-            }
+            crop.invalidate_source(S.scene_id, S.area_full, S.area.x0, S.area.y0, S.area.x1, S.area.y1);
         }
     }
     if (final_scene && !S.dsamp.empty()) {   /* depth images sampled directly in this scene go back to the attachment layout the render passes expect */

@@ -91,6 +91,7 @@ public class LauncherActivity extends Activity {
     private static final String SYSTEM_DRIVER = "System driver";
     private Button play, chooseSave, chooseDriver, importDriver, fetchDriver;
     private Button importSave, exportSave, buildOnDevice, fasterBuildOnDevice, readyDriverDisclosure;
+    private Switch bloomToggle;
     private TextView driverStatus, driverInstallStatus;
     private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
@@ -223,6 +224,7 @@ public class LauncherActivity extends Activity {
         currentLauncher = new WeakReference<>(this);
         refreshPendingWork();
         if (isFinishing()) return;
+        if (bloomToggle != null) bloomToggle.setChecked(BloomOptimization.read(this));
         if (CHECK_RELEASE_UPDATES) refreshUpdateUi();
         refreshSaveTransferUi();
     }
@@ -761,8 +763,9 @@ public class LauncherActivity extends Activity {
 
         addFrameRateSettings(card(col));
         addResolutionSettings(card(col));
+        addAnisotropySettings(card(col));
         LinearLayout bloom = card(col);
-        Switch bloomToggle = new Switch(this);
+        bloomToggle = new Switch(this);
         bloomToggle.setText("Bloom optimization");
         bloomToggle.setTextColor(Color.WHITE);
         bloomToggle.setChecked(BloomOptimization.read(this));
@@ -1531,6 +1534,7 @@ public class LauncherActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder("# written by the launcher settings screen; gr_env.txt overrides these\n");
         sb.append(String.format(Locale.US, "GR_SCALE=%.2f\n", prefs.getFloat(P_SCALE, 2.0f)));
+        sb.append("GXM_ANISOTROPY=").append(prefs.getInt(P_ANISOTROPY, 0)).append('\n');
         sb.append("GXM_REUSE_BLOOM_CROPS=").append(BloomOptimization.read(this) ? 1 : 0).append('\n');
         sb.append(String.format(Locale.US, "GR_STICK_MULT=%.2f\n", prefs.getInt(P_STICK, 140) / 100f));
         sb.append(String.format(Locale.US, "GR_SLIDE_STEER=%.2f\n", prefs.getInt(P_STEER, 0) / 100f));
@@ -1879,6 +1883,7 @@ public class LauncherActivity extends Activity {
         dismissDiagnostics();
         dismissInstalledSaves();
         renderedWork = null;
+        bloomToggle = null;
         play = chooseSave = importSave = exportSave = updateButton = readyDriverDisclosure = null;
         buildOnDevice = fasterBuildOnDevice = null;
         importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
