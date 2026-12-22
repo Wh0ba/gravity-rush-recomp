@@ -15,7 +15,7 @@ void  gpu_free(const Alloc &a);
 uint32_t gpu_find_type(uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred);
 
 /* ---- images owned by us (render targets, depth) ---- */
-struct Crop { uint32_t x0, y0, w, h; VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; uint64_t scene = 0; };
+struct Crop { uint32_t x0, y0, w, h; VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; uint64_t scene = 0, source_scene = 0; VkRect2D source_rect{}; };
 struct DepthTap { VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED; uint64_t scene = 0; };
 struct RImg {
     VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE, view2 = VK_NULL_HANDLE, view_srgb = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED;   /* view2: depth-only view for sampling */
