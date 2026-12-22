@@ -157,6 +157,7 @@ int g_vis_hold = getenv("GXM_VIS_HOLD") ? atoi(getenv("GXM_VIS_HOLD")) : 2;   /*
 bool g_no_ub_extent = getenv("GXM_NO_UB_EXTENT") != nullptr;   /* debug: ignore the shader JSON used_words (compare/copy the full declared container) */
 bool g_depth_direct = true;   /* GXM_DEPTH_COPY: copy depth textures through the ring */
 bool g_hazard_tracking = false;
+static bool s_reuse_bloom_crops = false;
 int g_ub_late = 0;   /* GXM_UB_LATE=1: count uniform buffers whose guest memory changed between the draw and the end of the pass; =2: also re-upload them (GPU-time read, as on the Vita) */
 bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sampling split only cover the rectangle of the draw that caused it (cheaper load/store on tilers) */
 #define TRACE(...) do { if (g_trace) rt_log(RT_LOG_INFO, "GXMT: " __VA_ARGS__); } while (0)
@@ -171,6 +172,7 @@ void vkd_init() {
     s_render_work_next = 0;
     s_render_work.clear();
     s_desc_memo = s_desc_quick = s_desc_resolved = s_desc_writes = s_render_work_other = 0;
+    s_reuse_bloom_crops = env_flag("GXM_REUSE_BLOOM_CROPS", false);
     g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
     g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
     g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
@@ -402,7 +404,12 @@ static RImg *find_rt_slow(uint32_t addr, uint32_t *x0, uint32_t *y0) {
     uint32_t bpp = fmt_bpp(best->fmt), pitch = best->vstride * bpp, off = addr - best_base;
     *y0 = off / pitch; *x0 = (off % pitch) / bpp; return best;
 }
-/* copy [x0,y0,w,h] (Vita pixels) of r into a standalone image; the copy is refreshed once per scene (recorded in the upload command buffer) */
+static bool reuse_bloom_crops(const RImg &target) {
+    return s_reuse_bloom_crops && target.vw == 768 && target.vh == 384 &&
+           target.gtype == 0 && target.fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+}
+
+/* Copy the requested guest rectangle in the upload command buffer, before this render pass. */
 static VkImageView get_crop(RImg *r, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h) {
     const float sc = r->sy, scx = r->sx;
     uint32_t sx = (uint32_t)(x0 * scx), sy = (uint32_t)(y0 * sc), sw = std::min<uint32_t>((uint32_t)ceilf(w * scx), r->w - std::min(sx, r->w)), sh = std::min<uint32_t>((uint32_t)ceilf(h * sc), r->h - std::min(sy, r->h));
@@ -422,7 +429,14 @@ static VkImageView get_crop(RImg *r, uint32_t x0, uint32_t y0, uint32_t w, uint3
         r->crops.push_back(c); cp = &r->crops.back();
         GXM_LOGD("crop of 0x%08x: %u,%u %ux%u (scaled %ux%u)", r->key, x0, y0, w, h, sw, sh);
     }
-    if (cp->scene != S.pass_id) {
+    if (cp->scene == S.pass_id) return cp->view;
+    if (r == S.col && reuse_bloom_crops(*r) && cp->source_scene == S.scene_id) {
+        cp->scene = S.pass_id;
+        return cp->view;
+    }
+    {
+        cp->source_scene = S.scene_id;
+        cp->source_rect = { { (int32_t)sx, (int32_t)sy }, { sw, sh } };
         cp->scene = S.pass_id; g_prof.crop_n++; g_prof.crop_kb += (uint64_t)sw * sh * fmt_bpp(r->fmt) / 1024;
         if (s_profile_render_work) record_render_work(s_render_work_shader, *r, (uint64_t)sw * sh * fmt_bpp(r->fmt));
         const VkAccessFlags all_w = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
@@ -598,6 +612,19 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
     if (S.vis_cur >= 0) { if (S.vis.back().q != ~0u) vkCmdEndQuery(sl.cb, sl.qpool, (uint32_t)(S.vis.back().q)); S.vis_cur = -1; }
     vkCmdEndRenderPass(sl.cb);
     if (s_profile_render_work && S.dep) ++S.dep->depth_generation;
+    if (reuse_bloom_crops(*S.col)) {
+        /* The render area bounds writes by draws as well as attachment load/store operations. */
+        for (auto &crop : S.col->crops) {
+            if (crop.source_scene != S.scene_id) continue;
+            const auto &rect = crop.source_rect;
+            const int32_t x1 = rect.offset.x + (int32_t)rect.extent.width;
+            const int32_t y1 = rect.offset.y + (int32_t)rect.extent.height;
+            if (S.area_full || (rect.offset.x < S.area.x1 && S.area.x0 < x1 &&
+                                rect.offset.y < S.area.y1 && S.area.y0 < y1)) {
+                crop.source_scene = 0;
+            }
+        }
+    }
     if (final_scene && !S.dsamp.empty()) {   /* depth images sampled directly in this scene go back to the attachment layout the render passes expect */
         std::vector<VkImageMemoryBarrier> bb;
         for (RImg *r : S.dsamp) {
